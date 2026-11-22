@@ -1,0 +1,6 @@
+TradingView Lightweight Charts™
+Copyright (с) 2025 TradingView, Inc. https://www.tradingview.com/
+
+IBM Plex Sans and IBM Plex Mono are distributed under the SIL Open Font License 1.1. See OFL.txt.
+Copyright 2019 IBM Corp. All rights reserved.
+The outlined wordmark uses IBM Plex Sans SemiBold.
