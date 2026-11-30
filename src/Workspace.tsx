@@ -37,7 +37,7 @@ import {
   type Setup,
   type State,
 } from "./engine";
-import { evidence, utc } from "./data";
+import { appendMinutes, evidence, utc } from "./data";
 import {
   chunk,
   defaults,
@@ -56,6 +56,7 @@ type Props = {
   onSave: (a: Attempt) => void;
   next: () => void;
   openingNext: boolean;
+  leave: () => void;
   replay?: boolean;
   openReplay: (playTrade?: boolean) => void;
   playTrade?: boolean;
@@ -92,7 +93,7 @@ export function Workspace({
   attempt,
   onSave,
   next,
-  openingNext,
+  openingNext, leave,
   replay = false,
   openReplay,
   playTrade = false,
@@ -120,6 +121,8 @@ export function Workspace({
     [confirmEnd, setConfirmEnd] = useState(false),
     [stepFrames, setStepFrames] = useState<ChartStepFrame[]>([]),
     [resultDismissed, setResultDismissed] = useState(replay);
+  const [drawTools, setDrawTools] = useState(false);
+  const [observation, setObservation] = useState<{bars: Bar[]; cursor: number; price: number}>();
   const lock = useRef(false),
     alive = useRef(true),
     cache = useRef(new Map<string, Page>()),
@@ -135,6 +138,20 @@ export function Workspace({
     finished = a.status !== "active" && !preview,
     readonly = replay || finished || !!preview,
     live = st.status === "open" || st.status === "partial";
+  const quickEntry = live && st.fills.length === 1 && st.fills[0].time === st.time
+    ? a.events.findIndex(frame => frame.state.time === st.time && ["Open long", "Open short"].includes(frame.action))
+    : -1;
+  function correctEntry(side?: number) {
+    pause();
+    void perform(async () => {
+      const old = ref.current;
+      if (quickEntry < 1 || old !== a) return;
+      const base = old.events[quickEntry - 1].state;
+      const state = side ? place(base, original(side)) : base;
+      const frame = {...last(old), state, action: side ? (side === 1 ? "Open long" : "Open short") : "Undo entry"};
+      await commit({...old, events: [...old.events.slice(0,quickEntry), frame]});
+    });
+  }
   const draft =
       !live && !readonly && a.draft
         ? marketDraftAt(a.draft, st.price)
@@ -363,6 +380,7 @@ export function Workspace({
         (s.time === end && (old.mode === "Arcade" || old.manifest.archiveEnd))
       ) {
         pause();
+        if (s.status === "closed") setResultDismissed(true);
         updated = await finalize(
           updated,
           frame,
@@ -394,6 +412,30 @@ export function Workspace({
       await commit(updated, pages, frames);
     });
   }
+  async function watchStep() {
+    await perform(async () => {
+      let cursor = observation?.cursor ?? f.state.time;
+      let chart = observation?.bars ?? await evidence(a, f, cache.current);
+      const until = Math.min(cursor + durations[f.interval], a.manifest.verifiedEnd);
+      let price = observation?.price ?? f.state.price;
+      while (cursor < until) {
+        let page = prefetch.current;
+        if (!page || !page.bars.length || cursor < page.bars[0].t || cursor >= page.next) {
+          page = await candles(sc.id, "minutes", cursor, f.interval, undefined, 1024);
+          prefetch.current = page;
+        }
+        const minutes = page.bars.filter(b => b.t >= cursor && b.t < until);
+        if (minutes[0]?.t !== cursor) throw Error("Verified minutes are unavailable.");
+        const tail = minutes[minutes.length - 1];
+        cursor = tail.t + 60;
+        price = tail.c;
+        chart = appendMinutes(chart, minutes, f.interval, cursor);
+      }
+      if (!alive.current) return;
+      setObservation({cursor, price, bars: chart});
+      if (cursor >= a.manifest.verifiedEnd) pause();
+    });
+  }
   useEffect(() => {
     if (!playing || busy) return;
     const timer = setTimeout(
@@ -401,12 +443,13 @@ export function Workspace({
         if (replay) {
           if (index < a.events.length - 1) setIndex(index + 1);
           else pause();
-        } else void step(1);
+        } else if (finished) void watchStep();
+        else void step(1);
       },
       1000 / Number(speed),
     );
     return () => clearTimeout(timer);
-  }, [playing, busy, index, a.revision, speed, replay]);
+  }, [playing, busy, index, a.revision, speed, replay, observation]);
   async function changeInterval(iv: string) {
     pause();
     await perform(async () => {
@@ -615,6 +658,7 @@ export function Workspace({
     });
   }
   function chooseTool(name: string) {
+    setDrawTools(false);
     pause();
     setFirst(null);
     setPanel(null);
@@ -685,20 +729,35 @@ export function Workspace({
     const refreshAtBoundary = !arcade && !remainingTime && !a.manifest.archiveEnd;
     return timeSpan(refreshAtBoundary ? desired : Math.min(desired, remainingTime), true);
   }
+  const canChooseSide = !readonly && !draft && st.status !== "pending" &&
+    panel !== "setup" && (!live || quickEntry > 0);
+  const entryControls = canChooseSide && (
+    <div className="quick-order">
+      <small>SL 1% · TP 2R</small>
+      {[1, -1].map(side => (
+        <Btn key={side}
+          className={side === 1 ? "buy" : "sell"}
+          aria-pressed={live && st.side === side}
+          disabled={busy || (live && st.side === side)}
+          onClick={() => {
+            if (live) correctEntry(side);
+            else act(side === 1 ? "Open long" : "Open short", () => place(st, original(side)));
+          }}
+        >
+          {side === 1 ? "Long" : "Short"}
+        </Btn>
+      ))}
+      {live && <Btn disabled={busy} onClick={() => correctEntry()}>Undo</Btn>}
+    </div>
+  );
   const editor = panel === "setup" && !readonly;
   return (
     <main className="workspace">
       <header className="workhead">
         <div>
-          <div className="eyebrow">
-            {replay
-              ? "READ-ONLY REPLAY"
-              : finished
-                ? "SESSION RESULT"
-                : "CHART WORKSPACE"}
-          </div>
+          {(replay || finished) && <div className="eyebrow">{replay ? "READ-ONLY REPLAY" : "SESSION RESULT"}</div>}
           <h1>
-            {finished && a.source ? a.source.symbol : a.mode}
+            {finished && a.source ? a.source.symbol : "Chart workspace"}
             <span className="slash">/</span>
             <small>Crypto spot · {sc.style}</small>
           </h1>
@@ -718,7 +777,7 @@ export function Workspace({
         </div>
         <div className="clock">
           <Clock3 size={16} />
-          {utc(st.time)}
+          {utc(observation?.cursor ?? st.time)}
         </div>
       </header>
       <section className="terminal">
@@ -747,7 +806,8 @@ export function Workspace({
           </Btn>
         </div>
         <div className="chartrow">
-          <aside className="rail" aria-label="Drawing tools">
+          <button className="draw-toggle" aria-expanded={drawTools} onClick={() => setDrawTools(!drawTools)}>Draw</button>
+          <aside className={"rail" + (drawTools ? " expanded" : "")} aria-label="Drawing tools">
             {(
               [
                 ["browse", "Browse", MousePointer2],
@@ -787,9 +847,9 @@ export function Workspace({
                 {sc.origin === "real" ? "HISTORICAL" : "SYNTHETIC"} ·{" "}
                 {f.interval}
               </span>
-              <strong>{(st.price * m).toFixed(3)}</strong>
-              <span className={(st.price*m >= 100 ? "market-gain" : "market-loss") + " quote-change"} title="Change since scenario open">
-                {st.price*m >= 100 ? "+" : ""}{(st.price*m-100).toFixed(2)}%
+              <strong>{((observation?.price ?? st.price) * m).toFixed(3)}</strong>
+              <span className={((observation?.price ?? st.price)*m >= 100 ? "market-gain" : "market-loss") + " quote-change"} title="Change since scenario open">
+                {(observation?.price ?? st.price)*m >= 100 ? "+" : ""}{((observation?.price ?? st.price)*m-100).toFixed(2)}%
               </span>
               {options.showEMA && <small>EMA {options.ema}</small>}
               {options.showRSI && <small>RSI {options.rsi}</small>}
@@ -800,7 +860,7 @@ export function Workspace({
                 ) && <small>Indicator warming up</small>}
             </div>
             <Chart
-              bars={preview?.bars ?? bars}
+              bars={observation?.bars ?? preview?.bars ?? bars}
               advancing={!!preview}
               exit={preview?.exit}
               multiple={m}
@@ -1069,15 +1129,16 @@ export function Workspace({
               {a.status === "trade" && <Btn onClick={() => {pause(); setResultDismissed(false);}}>Trade card</Btn>}
             </>
           ) : preview?.exit && preview.state.status === "closed" ? (
-            <Btn onClick={() => setStepFrames([])}>Show trade card</Btn>
+            <Btn onClick={() => {setStepFrames([]); setResultDismissed(false);}}>Show trade card</Btn>
           ) : !finished ? (
             <>
               <Btn
                 disabled={busy || !!draft || panel === "setup"}
+                primary
                 aria-label={playing ? "Pause playback" : "Play market"}
                 onClick={() => setPlaying(!playing)}
               >
-                {playing ? <Pause size={16} /> : <Play size={16} />}
+                {playing ? <Pause size={16} /> : <Play size={16} />} {playing ? "Pause" : "Play"}
               </Btn>
               <select
                 aria-label="Playback speed"
@@ -1092,12 +1153,12 @@ export function Workspace({
               </select>
               <Btn
                 disabled={busy || !!draft || panel === "setup"}
-                aria-label="+1"
+                aria-label="Step 1 bar"
                 aria-description={"Advance up to " + stepSpan(1)}
                 onClick={() => step(1)}
               >
                 <StepForward size={16} />
-                +1 <small className="step-span">{stepSpan(1)}</small>
+                Step 1 bar <small className="step-span">{stepSpan(1)}</small>
               </Btn>
               <Btn
                 disabled={busy || !!draft || panel === "setup"}
@@ -1109,28 +1170,8 @@ export function Workspace({
                 +5 <small className="step-span">{stepSpan(5)}</small>
               </Btn>
               <span className="spacer" />
-              {!live &&
-                !draft &&
-                st.status !== "pending" &&
-                panel !== "setup" && (
-                  <div className="quick-order">
-                    <small>SL 1% · TP 2R</small>
-                    {[1, -1].map((side) => (
-                      <Btn
-                        key={side}
-                        className={side === 1 ? "buy" : "sell"}
-                        disabled={busy}
-                        onClick={() =>
-                          act(side === 1 ? "Open long" : "Open short", () =>
-                            place(st, original(side)),
-                          )
-                        }
-                      >
-                        {side === 1 ? "Long" : "Short"}
-                      </Btn>
-                    ))}
-                  </div>
-                )}
+              <div className="inline-entry">{entryControls}</div>
+              {live && <small className="position-strip">{st.side === 1 ? "Long" : "Short"} · {signed(realized(st) + floating(st))}</small>}
               {live && !targets.length && nextId && (
                 <Btn onClick={restoreTarget} disabled={busy}>
                   Add TP {nextId}
@@ -1152,18 +1193,26 @@ export function Workspace({
                   setConfirmEnd(true);
                 }}
               >
-                Finish
+                End session
               </Btn>
             </>
           ) : (
             <>
-              <Btn primary disabled={openingNext} onClick={next}>
+              {a.status === "trade" && <>
+                <strong role="status">{st.fills.at(-1)?.kind === "target" ? "Target reached" : st.fills.at(-1)?.kind === "stop" ? "Stop reached" : "Position closed"} · {signed(realized(st))}</strong>
+                {(observation?.cursor ?? st.time) < a.manifest.verifiedEnd && <>
+                  <Btn primary onClick={() => setPlaying(!playing)}>{playing ? "Pause" : "Continue watching"}</Btn>
+                  <select aria-label="Playback speed" value={speed} onChange={e => setSpeed(e.target.value)}>{["1","3","10"].map(v => <option value={v} key={v}>{v}×</option>)}</select>
+                </>}
+              </>}
+              <Btn disabled={openingNext} onClick={next}>
                 {openingNext ? "Opening…" : "Next scenario"} <ArrowRight size={16} />
               </Btn>
-              <Btn onClick={() => setResultDismissed(false)}>
+              <Btn onClick={() => {pause(); setResultDismissed(false);}}>
                 Session summary
               </Btn>
               <Btn onClick={() => openReplay()}>View replay</Btn>
+              <Btn onClick={leave}>End session</Btn>
             </>
           )}
         </div>
@@ -1199,9 +1248,12 @@ export function Workspace({
             {draft && !readonly ? "Draft" : st.status}
           </span>
         </div>
+        <div className="side-entry">{entryControls}
+          {quickEntry > 0 && !readonly && <p>Switch direction or undo before the next candle advances.</p>}
+        </div>
         {replay && (
           <p>
-            {f.action} · {utc(st.time)}
+            {f.action} · {utc(observation?.cursor ?? st.time)}
           </p>
         )}
         {st.initialRisk > 0 ? (
@@ -1355,9 +1407,7 @@ export function Workspace({
       <footer className="attribution">
         <span>
           Modeled fee 0.05% per fill ·{" "}
-          {sc.origin === "real"
-            ? <a href="/NOTICE.txt" target="_blank" rel="noreferrer">Market data credits</a>
-            : "Deterministic synthetic data"}
+          {sc.origin === "real" ? "Historical market" : "Deterministic synthetic data"}
         </span>
         <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">
           TradingView Lightweight Charts™ · Copyright (с) 2025 TradingView,

@@ -10,6 +10,7 @@ import {
   type Attempt,
 } from "./records";
 import { realized } from "./engine";
+import { StudyComparison } from "./StudyComparison";
 import { Btn, Select, signed } from "./ui";
 function entryInterval(a: Attempt) {
   return (
@@ -20,16 +21,19 @@ function entryInterval(a: Attempt) {
 export function Stats({
   replay,
   notify,
-  reset,
+  reset, repeat, busy,
 }: {
   replay: (a: Attempt) => void;
   notify: (s: string) => void;
   reset: () => void;
+  repeat: (a: Attempt) => void;
+  busy: boolean;
 }) {
   const [rows, setRows] = useState<Attempt[]>([]),
+    [comparison, setComparison] = useState<string>(),
     [mode, setMode] = useState(""),
     [range, setRange] = useState("All time"),
-    [origin, setOrigin] = useState("synthetic"),
+    [origin, setOrigin] = useState(""),
     [group, setGroup] = useState("Style"),
     [confirm, setConfirm] = useState(false);
   const input = useRef<HTMLInputElement>(null),
@@ -43,8 +47,8 @@ export function Stats({
   const selected = rows
     .filter(
       (a) =>
-        a.manifest.scenario.origin === origin &&
-        (!mode || a.mode === mode) &&
+        (!origin || a.manifest.scenario.origin === origin) &&
+        (!mode || (a.mode === "Arcade" ? "Random" : "Filtered") === mode) &&
         (range === "All time" ||
           a.created > Date.now() - (range === "7 days" ? 7 : 30) * 86400000),
     )
@@ -87,17 +91,17 @@ export function Stats({
   return (
     <main className="stats">
       <div className="eyebrow">LOCAL RECORDS</div>
-      <h1>My Stats</h1>
+      <h1>History</h1>
       <div className="filters">
         <Select
           label="Data source"
-          options={["synthetic", "real"]}
+          options={["", "synthetic", "real"]}
           value={origin}
           onChange={setOrigin}
         />
         <Select
           label="Mode"
-          options={["", "Arcade", "Practice"]}
+          options={["", "Random", "Filtered"]}
           value={mode}
           onChange={setMode}
         />
@@ -108,6 +112,23 @@ export function Stats({
           onChange={setRange}
         />
       </div>
+      <section className="ledger">
+        <h2>Session history</h2>
+        {selected.map(a => {
+          const state = last(a).state;
+          const prior = rows.filter(b => a.status === "trade" && b.status === "trade" && b.manifest.scenario.id === a.manifest.scenario.id && b.finished! < a.finished!).sort((l,r) => r.finished! - l.finished!)[0];
+          return <div key={a.id} className="study-record">
+            <button className="historyrow" onClick={() => replay(a)}>
+              <span>{new Date(a.created).toLocaleDateString()} · {a.manifest.scenario.style} · {entryInterval(a)}</span>
+              <span>{a.status === "active" ? "In progress" : a.status === "trade" ? "Completed" : a.status} {state.initialRisk ? (state.side === 1 ? "Long " : "Short ") + signed(realized(state)) : ""}<ChevronRight size={16}/></span>
+            </button>
+            {prior && <Btn aria-expanded={comparison === a.id} onClick={() => setComparison(comparison === a.id ? undefined : a.id)}>Compare entries</Btn>}
+            {prior && comparison === a.id && <StudyComparison previous={prior} current={a}/>}
+            {a.status !== "active" && <Btn disabled={busy} onClick={() => repeat(a)}>Open this chart again</Btn>}
+          </div>;
+        })}
+        {!selected.length && <p>No sessions match this view.</p>}
+      </section>
       <section className="ledger">
         <h2>Performance</h2>
         <div className="numbers">
@@ -196,30 +217,6 @@ export function Stats({
             .map((s) => selected.filter((a) => a.status === s).length + " " + s)
             .join(" · ")}
         </p>
-      </section>
-      <section className="ledger">
-        <h2>Session history</h2>
-        {selected.length ? (
-          selected.map((a) => (
-            <button key={a.id} className="historyrow" onClick={() => replay(a)}>
-              <span>
-                {a.mode}{" "}
-                <small>
-                  {a.manifest.scenario.style} · {entryInterval(a)}
-                </small>
-              </span>
-              <span>
-                {a.status}{" "}
-                {last(a).state.initialRisk > 0
-                  ? signed(realized(last(a).state))
-                  : ""}
-                <ChevronRight size={16} />
-              </span>
-            </button>
-          ))
-        ) : (
-          <p>No sessions match this view.</p>
-        )}
       </section>
       <section className="ledger">
         <h2>Browser storage</h2>

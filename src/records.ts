@@ -115,15 +115,10 @@ export async function save(a: Attempt, pages: Page[] = []) {
   try {
     const prev = await tx.objectStore("attempts").get(a.id),
       other = await tx.objectStore("meta").get("active");
-    if ((prev?.revision ?? 0) !== a.revision || (other && other !== a.id))
+    if ((prev?.revision ?? 0) !== a.revision)
       throw Error(
         "Another tab changed the active session. Reload to continue.",
       );
-    if (
-      !prev &&
-      (await tx.objectStore("seen").get(a.manifest.scenario.episode))
-    )
-      throw Error("This episode was already opened in another tab.");
     const next = { ...a, revision: a.revision + 1 };
     for (const p of pages)
       if (!(await tx.objectStore("chunks").getKey(p.key)))
@@ -133,7 +128,7 @@ export async function save(a: Attempt, pages: Page[] = []) {
       .objectStore("seen")
       .put(a.manifest.scenario.episode, a.manifest.scenario.episode);
     if (a.status === "active") await tx.objectStore("meta").put(a.id, "active");
-    else await tx.objectStore("meta").delete("active");
+    else if (other === a.id) await tx.objectStore("meta").delete("active");
     await tx.done;
     return next;
   } catch (e) {
@@ -154,12 +149,18 @@ export async function clearData() {
   for (const name of tx.objectStoreNames) await tx.objectStore(name).clear();
   await tx.done;
 }
+// Older exports included a venue in the source reveal.
+function portableAttempt(a: Attempt): Attempt {
+  if (!a.source) return a;
+  const { symbol, anchor, origin } = a.source;
+  return { ...a, source: { symbol, anchor, origin } };
+}
 export async function archive() {
   const db = await database(),
     tx = db.transaction(["attempts", "chunks", "seen", "meta"]);
   return {
     format: "orunara-history/1",
-    attempts: await tx.objectStore("attempts").getAll(),
+    attempts: (await tx.objectStore("attempts").getAll()).map(portableAttempt),
     chunks: await tx.objectStore("chunks").getAll(),
     seen: await tx.objectStore("seen").getAll(),
     preferences: await tx.objectStore("meta").get("preferences"),
@@ -212,9 +213,7 @@ function validateArchive(x: Exported) {
       throw Error("Invalid candle evidence.");
     keys.add(p.key);
   }
-  const ids = new Set<string>(),
-    episodes = new Set<string>();
-  let actives = 0;
+  const ids = new Set<string>();
   for (const a of x.attempts) {
     const s = a.manifest?.scenario;
     if (
@@ -227,7 +226,6 @@ function validateArchive(x: Exported) {
       !s ||
       !idString(s.id) ||
       !idString(s.episode) ||
-      episodes.has(s.episode) ||
       !x.seen.includes(s.episode) ||
       !["real", "synthetic"].includes(s.origin) ||
       !Number.isSafeInteger(s.anchor) ||
@@ -245,8 +243,6 @@ function validateArchive(x: Exported) {
     )
       throw Error("Invalid or conflicting attempt.");
     ids.add(a.id);
-    episodes.add(s.episode);
-    if (a.status === "active") actives++;
     let cursor = s.anchor;
     for (const f of a.events) {
       const st = f.state;
@@ -312,7 +308,6 @@ function validateArchive(x: Exported) {
       cursor = st.time;
     }
   }
-  if (actives > 1) throw Error("More than one active attempt in file.");
 }
 export async function restore(value: unknown) {
   const x = value as Exported;
@@ -327,18 +322,15 @@ export async function restore(value: unknown) {
         throw Error("Conflicting candle content.");
       if (!old) await tx.objectStore("chunks").put(p, p.key);
     }
-    for (const a of x.attempts) {
+    for (const imported of x.attempts) {
+      const a = portableAttempt(imported);
       const old = await tx.objectStore("attempts").get(a.id);
       if (old) {
-        if (JSON.stringify(old) !== JSON.stringify(a))
+        if (JSON.stringify(portableAttempt(old)) !== JSON.stringify(a))
           throw Error("An attempt ID has conflicting content.");
         continue;
       }
-      if (await tx.objectStore("seen").get(a.manifest.scenario.episode))
-        throw Error("Conflicting attempt for an existing episode.");
       if (a.status === "active") {
-        if (await tx.objectStore("meta").get("active"))
-          throw Error("Finish your active session before importing this one.");
         await tx.objectStore("meta").put(a.id, "active");
       }
       await tx.objectStore("attempts").add(a, a.id);

@@ -9,16 +9,13 @@ import "./style.css";
 import {
   ArrowRight,
   ChartNoAxesColumnIncreasing,
-  Play,
   SlidersHorizontal,
-  ChevronRight,
   Monitor,
-  Clock3,
   X,
 } from "lucide-react";
-import { select, candles, manifest, previousSource, type Filters } from "./api";
-import { initial, settle, durations } from "./engine";
-import { active, last, save, seen, type Attempt } from "./records";
+import { select, candles, manifest, type Filters } from "./api";
+import { initial, realized, durations } from "./engine";
+import { all, last, save, type Attempt } from "./records";
 import { Workspace } from "./Workspace";
 import { Stats } from "./Stats";
 import { Shell, Wordmark, Btn, Select } from "./ui";
@@ -34,66 +31,45 @@ function App() {
     ),
     [playTrade, setPlayTrade] = useState(false),
     [attempt, setAttempt] = useState<Attempt>(),
-    [current, setCurrent] = useState<Attempt>(),
+    [recent, setRecent] = useState<Attempt[]>([]),
     [sheet, setSheet] = useState(false),
     [filters, setFilters] = useState(initialFilters),
-    [confirm, setConfirm] = useState<"Arcade" | "Practice" | null>(null),
     [busy, setBusy] = useState(false),
     [message, notify] = useState("");
   const refresh = () =>
-    active()
-      .then(setCurrent)
-      .catch((e) => notify("Browser storage unavailable. " + e.message));
+    all().then(rows => setRecent(rows.sort((a,b) => b.created - a.created)))
+      .catch(e => notify(e.message));
   useEffect(() => {
     refresh();
-    const load = () => refresh();
-    window.addEventListener("focus", load);
-    return () => window.removeEventListener("focus", load);
+    const id = sessionStorage.getItem("workspaceAttempt");
+    if (id) all().then(rows => {
+      const saved = rows.find(row => row.id === id);
+      if (saved) open(saved);
+    }).catch(e => notify(e.message));
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
   }, []);
-  async function start(mode: "Arcade" | "Practice", replace = false) {
+  function open(a: Attempt) {
+    sessionStorage.setItem("workspaceAttempt", a.id);
+    setAttempt(a);
+    setPage("workspace");
+  }
+  async function start(mode: "Arcade" | "Practice", prior?: Attempt) {
     if (busy) return;
-    setConfirm(null);
     setBusy(true);
     notify("");
     try {
-      const old = await active();
-      if (old && !replace) {
-        setConfirm(mode);
-        return;
-      }
-      const s = await select(
-          await seen(),
-          mode === "Practice" ? filters : undefined,
-        ),
-        man = await manifest(s.id),
-        iv = mode === "Practice" ? filters.interval : s.interval,
+      const id = prior?.manifest.scenario.id ?? (await select(new Set(), mode === "Practice" ? filters : undefined)).id;
+      const man = await manifest(id), s = man.scenario,
+        iv = prior?.entryInterval ?? (mode === "Practice" ? filters.interval : s.interval),
         p = await candles(s.id, "history", s.anchor, iv);
       if (!p.bars.length) throw Error("Verified chart context is unavailable.");
-      if (old) {
-        const fr = last(old),
-          src = await previousSource(old.manifest.scenario.id, old.source);
-        await save({
-          ...old,
-          status: fr.state.initialRisk ? "trade" : "abandoned",
-          finished: Date.now(),
-          source: src,
-          draft: undefined,
-          events: [
-            ...old.events,
-            {
-              ...fr,
-              state: settle(fr.state),
-              action: "Ended to start another scenario",
-            },
-          ],
-        });
-      }
-      const id = Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) =>
+      const attemptId = Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) =>
         n.toString(16).padStart(8, "0"),
       ).join("");
       const a = await save(
         {
-          id,
+          id: attemptId,
           version: 1,
           revision: 0,
           created: Date.now(),
@@ -115,10 +91,8 @@ function App() {
         },
         [p],
       );
-      setAttempt(a);
-      setCurrent(a);
+      open(a);
       setSheet(false);
-      setPage("workspace");
     } catch (e) {
       notify(e instanceof Error ? e.message : "Network request failed.");
     } finally {
@@ -126,13 +100,15 @@ function App() {
     }
   }
   function nav(p: "home" | "stats") {
-    setConfirm(null);
+    sessionStorage.removeItem("workspaceAttempt");
     notify("");
     setSheet(false);
     setPage(p);
     refresh();
   }
   const replay = (a: Attempt, play = false) => {
+    if (a.status === "active") return open(a);
+    sessionStorage.removeItem("workspaceAttempt");
     setPlayTrade(play);
     setAttempt(a);
     setPage("replay");
@@ -149,18 +125,18 @@ function App() {
         </button>
         <nav>
           <button
-            className={page === "home" ? "selected" : ""}
+            className={page === "home" || page === "workspace" ? "selected" : ""}
             onClick={() => nav("home")}
           >
             <Monitor size={15} />
-            Desk
+            Workspace
           </button>
           <button
             className={page === "stats" ? "selected" : ""}
             onClick={() => nav("stats")}
           >
             <ChartNoAxesColumnIncreasing size={15} />
-            My Stats
+            History
           </button>
         </nav>
         <span className="local">
@@ -176,34 +152,16 @@ function App() {
           </button>
         </div>
       )}
-      {confirm && (
-        <div className="confirmation" role="alert">
-          <p>
-            Start another session? The current attempt will end and any open
-            position will close at the visible price.
-          </p>
-          <Btn onClick={() => setConfirm(null)}>Keep session</Btn>
-          <Btn primary disabled={busy} onClick={() => start(confirm, true)}>
-            End and continue
-          </Btn>
-        </div>
-      )}
       {page === "home" ? (
         <main className="home">
-          <div className="deskheading">
-            <h1>Practice desk</h1>
-            <p>Trade a historical chart, one decision at a time.</p>
-          </div>
-          <div className="chooser">
+          <div className="chooser study-intro">
             <div className="choicebody">
-              <span className="eyebrow">ARCADE</span>
-              <h2>Open a paper trade</h2>
-              <p>Draw a market. See the trading style and time window before you enter.</p>
-              <Btn primary disabled={busy} onClick={() => start("Arcade")}>
-                <Play size={16} />
-                {busy ? "Opening…" : "Play Random"}
-                <ArrowRight size={16} />
-              </Btn>
+              <h1>Chart workspace</h1>
+              <p>Open a historical market and follow it one candle at a time.</p>
+              <div className="row">
+                <Btn primary disabled={busy} onClick={() => start("Arcade")}>{busy ? "Opening…" : "Open chart"} <ArrowRight size={16}/></Btn>
+                <Btn aria-expanded={sheet} onClick={() => setSheet(!sheet)}><SlidersHorizontal size={16}/>Choose conditions</Btn>
+              </div>
             </div>
             <div className="motif" aria-hidden="true">
               {[
@@ -221,20 +179,6 @@ function App() {
               ))}
             </div>
           </div>
-          <button
-            className="menurow"
-            onClick={() => setSheet(!sheet)}
-            aria-expanded={sheet}
-          >
-            <span className="iconbox">
-              <SlidersHorizontal />
-            </span>
-            <span>
-              <b>Practice</b>
-              <small>Choose your market conditions</small>
-            </span>
-            <ChevronRight />
-          </button>
           {sheet && (
             <div className="filterbox">
               <div className="filters">
@@ -274,45 +218,25 @@ function App() {
                 />
               </div>
               <Btn primary disabled={busy} onClick={() => start("Practice")}>
-                Start practice <ArrowRight size={15} />
+                Open filtered chart <ArrowRight size={15} />
               </Btn>
             </div>
           )}
-          {current && (
-            <button
-              className="menurow"
-              onClick={() => {
-                setConfirm(null);
-                setAttempt(current);
-                setPage("workspace");
-              }}
-            >
-              <span className="iconbox">
-                <Clock3 />
-              </span>
-              <span>
-                <b>Resume</b>
-                <small>
-                  {current.mode} · {current.manifest.scenario.style} ·{" "}
-                  {last(current).state.status}
-                </small>
-              </span>
-              <ArrowRight />
-            </button>
-          )}
-          <button className="menurow" onClick={() => nav("stats")}>
-            <span className="iconbox">
-              <ChartNoAxesColumnIncreasing />
-            </span>
-            <span>
-              <b>My Stats</b>
-              <small>Review performance and replay sessions</small>
-            </span>
-            <ChevronRight />
-          </button>
+          {recent.length > 0 && <section className="recent-studies">
+            <h2>Recent studies</h2>
+            {recent.slice(0,5).map(row => {
+              const state = last(row).state;
+              return <button key={row.id} className="historyrow" onClick={() => replay(row)}>
+                <span>{new Date(row.created).toLocaleDateString()} · {row.manifest.scenario.style}</span>
+                <span>{state.initialRisk ? (state.side === 1 ? "Long" : "Short") : "—"}</span>
+                <span>{row.status === "trade" ? realized(state).toFixed(2) + "R" : "—"}</span>
+                <span>{row.status === "active" ? "In progress" : row.status === "trade" ? "Completed" : row.status}</span>
+              </button>;
+            })}
+          </section>}
         </main>
       ) : page === "stats" ? (
-        <Stats replay={replay} notify={notify} reset={refresh} />
+        <Stats replay={replay} notify={notify} reset={refresh} repeat={a => start(a.mode, a)} busy={busy} />
       ) : (
         attempt && (
           <Workspace
@@ -320,8 +244,8 @@ function App() {
             attempt={attempt}
             onSave={(a) => {
               setAttempt(a);
-              setCurrent(a.status === "active" ? a : undefined);
             }}
+            leave={() => nav("home")}
             openingNext={busy}
             next={() => start(attempt.mode)}
             replay={page === "replay"}

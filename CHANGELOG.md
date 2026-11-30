@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Redesign workspace and history, allow immediate entry corrections and repeated studies, and continue chart playback after closing fills.
+
 - Respect API retry intervals and preserve active sessions during overload.
 
 - Allow starting a new session when the previous scenario has been removed from the catalog.

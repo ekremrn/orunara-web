@@ -24,30 +24,33 @@ async function snapshot(p: Page) {
     return (await all())[0];
   });
 }
-test("Play Random keeps the active session until the player confirms a replacement", async ({ page }) => {
+test("correct entry before advancing and preserve independent studies", async ({page}) => {
   await page.goto("/");
-  await button(page, "Play Random").click();
-  await expect(page.locator(".clock")).toBeVisible();
+  await button(page,"Open chart").click();
+  await button(page,"Long").click();
+  await button(page,"Short").click();
+  await expect(button(page,"Short")).toHaveAttribute("aria-pressed","true");
+  let state = (await snapshot(page)).events.at(-1).state;
+  expect(state.side).toBe(-1);
+  expect(state.fills).toHaveLength(1);
+  await button(page,"Undo").click();
+  await expect(page.locator(".state")).toHaveText("waiting");
+  state = (await snapshot(page)).events.at(-1).state;
+  expect(state.fees).toBe(0);
+  expect(state.fills).toHaveLength(0);
+  await button(page,"Long").dblclick();
+  await button(page,"1m").click();
+  await button(page,"Step 1 bar").click();
+  await expect(button(page,"Undo")).toHaveCount(0);
   const original = await snapshot(page);
-
   await page.reload();
-  await button(page, "Play Random").click();
-  await button(page, "Keep session").click({ timeout: 5000 });
-  await page.getByRole("button", { name: /Resume/ }).click();
   await expect(page.locator(".clock")).toBeVisible();
-  expect((await snapshot(page)).id).toBe(original.id);
-
-  await button(page, "Desk").click();
-  await button(page, "Play Random").click();
-  await page.route("**/api/scenarios/*/source", route => route.fulfill({
-    status: 404, json: {code: "not_ready", message: "Scenario unavailable or awaiting verification"},
-  }));
-  await button(page, "End and continue").click();
+  await button(page,"Workspace").click();
+  await button(page,"Open chart").click();
   await expect(page.locator(".clock")).toBeVisible();
   const attempts = await page.evaluate(async () => (await import("/src/records.ts")).all());
   expect(attempts).toHaveLength(2);
-  expect(attempts.find(a => a.id === original.id)?.status).toBe("abandoned");
-  expect(attempts.find(a => a.id !== original.id)?.status).toBe("active");
+  expect(attempts.find(a => a.id === original.id)).toEqual(original);
 });
 test("fixture from first display through settlement, storage and read-only replay", async ({
   page,
@@ -55,14 +58,14 @@ test("fixture from first display through settlement, storage and read-only repla
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto("/");
-  await button(page, "Play Random").click();
+  await button(page, "Open chart").click();
   await expect(page.locator(".clock")).toContainText("10:15 UTC");
   await expect(page.locator(".scenario-window")).toContainText("Trade the next");
   await button(page, "1h").click();
   await expect(button(page, "1h")).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator(".clock")).toContainText("10:15 UTC");
-  await expect(button(page, "+1")).toContainText("1h");
-  await button(page, "+1").click();
+  await expect(button(page, "Step 1 bar")).toContainText("1h");
+  await button(page, "Step 1 bar").click();
   await expect(page.locator(".clock")).toContainText("11:15 UTC");
   await expect(page.locator(".scenario-window")).toContainText("left");
   await button(page, "1m").click();
@@ -81,7 +84,7 @@ test("fixture from first display through settlement, storage and read-only repla
   await button(page, "Confirm long setup").focus();
   await page.keyboard.press("Enter");
   await expect(page.locator(".state")).toHaveText("open");
-  await button(page, "+1").click();
+  await button(page, "Step 1 bar").click();
   await expect(page.locator(".clock")).toContainText("11:16 UTC");
   await page.getByText("Position details", { exact: true }).click();
   const sl = page.getByLabel("Protective stop", { exact: true });
@@ -93,9 +96,8 @@ test("fixture from first display through settlement, storage and read-only repla
   await button(page, "Close 50%").click();
   await expect(page.locator(".state")).toHaveText("partial");
   await page.reload();
-  await page.getByRole("button", { name: /^Resume/ }).click();
   await expect(page.locator(".state")).toHaveText("partial");
-  await button(page, "Finish").click();
+  await button(page, "End session").click();
   await button(page, "Finish now").click();
   await expect(page.getByRole("dialog")).toContainText("Synthetic scenario");
   await button(page,"Review chart").click();
@@ -125,7 +127,7 @@ test("fixture from first display through settlement, storage and read-only repla
     path: test.info().outputPath("result.png"),
     fullPage: true,
   });
-  await button(page, "My Stats").click();
+  await button(page, "History").click();
   await expect(
     page.getByText("Cumulative net R · 1 closed trades"),
   ).toBeVisible();
@@ -138,7 +140,7 @@ test("fixture from first display through settlement, storage and read-only repla
 test("draw, pan and drag levels by touch", async ({ page, context }, info) => {
   test.skip(info.project.name === "desktop");
   await page.goto("/");
-  await button(page, "Play Random").click();
+  await button(page, "Open chart").click();
   await button(page, "1m").click();
   await expect(button(page, "1m")).toHaveAttribute("aria-pressed", "true");
   const box = (await page.locator(".plot").boundingBox())!,
@@ -172,6 +174,7 @@ test("draw, pan and drag levels by touch", async ({ page, context }, info) => {
   ]);
   await touch("touchEnd", []);
   await expect(plot).not.toHaveAttribute("aria-description", panned!);
+  if (await button(page,"Draw").isVisible()) await button(page,"Draw").click();
   await button(page, "Trend line").tap();
   await page.touchscreen.tap(cx - 20, cy);
   await page.touchscreen.tap(cx + 20, cy - 20);
@@ -226,9 +229,9 @@ test("keyboard Practice setup pauses at a temporary gap and resumes after covera
     throw Error("Control was unreachable by keyboard");
   };
   await page.goto("/");
-  await tabTo(page.getByRole("button", { name: /^Practice Choose/ }));
+  await tabTo(page.getByRole("button", { name: /^Choose conditions/ }));
   await page.keyboard.press("Enter");
-  await tabTo(button(page, "Start practice"));
+  await tabTo(button(page, "Open filtered chart"));
   await page.keyboard.press("Enter");
   await expect(page.locator(".scenario-window")).toContainText("1m of verified data ahead");
   await expect(button(page, "+5")).toContainText("1m");
@@ -254,7 +257,7 @@ test("keyboard Practice setup pauses at a temporary gap and resumes after covera
   await button(page, "1m").focus();
   await page.keyboard.press("Enter");
   await expect(button(page, "1m")).toHaveAttribute("aria-pressed", "true");
-  await tabTo(button(page, "+1"));
+  await tabTo(button(page, "Step 1 bar"));
   await page.keyboard.press("Enter");
   await expect
     .poll(async () => (await snapshot(page)).events.at(-1).state.time)
@@ -263,7 +266,7 @@ test("keyboard Practice setup pauses at a temporary gap and resumes after covera
 
 test("short entry splits and persists its target and rejects an invalid stop", async ({ page }) => {
   await page.goto("/");
-  await button(page, "Play Random").click();
+  await button(page, "Open chart").click();
   await button(page, "Short").click();
   await expect(page.locator(".state")).toHaveText("open");
   const opened = (await snapshot(page)).events.at(-1).state;
@@ -279,14 +282,13 @@ test("short entry splits and persists its target and rejects an invalid stop", a
   await stop.press("Enter");
   await expect(stop).toHaveValue("101");
   await page.reload();
-  await page.getByRole("button", {name:/^Resume/}).click();
   await expect(button(page,"Drag TP 2")).toBeVisible();
 });
 
 test("price-axis zoom keeps the TP tag on its price", async ({ page }, info) => {
   test.skip(info.project.name !== "desktop");
   await page.goto("/");
-  await button(page, "Play Random").click();
+  await button(page, "Open chart").click();
   await button(page, "Long").click();
   const tag = button(page, "Drag TP 1");
   await expect(tag).toBeVisible();
@@ -307,7 +309,7 @@ test("price-axis zoom keeps the TP tag on its price", async ({ page }, info) => 
 test("editing a pending order freezes playback and preserves a manually set target", async ({page}, info) => {
   test.skip(info.project.name !== "desktop");
   await page.goto("/");
-  await button(page, "Play Random").click();
+  await button(page, "Open chart").click();
   await button(page,"Order details").click();
   await button(page,"Plan long").click();
   await price(page,"Entry level",99.8);
@@ -317,18 +319,18 @@ test("editing a pending order freezes playback and preserves a manually set targ
   await button(page,"Confirm long setup").click();
   await expect(page.locator(".state")).toHaveText("pending");
   await button(page,"Edit order").click();
-  await expect(button(page,"+1")).toBeDisabled();
+  await expect(button(page,"Step 1 bar")).toBeDisabled();
   await button(page,"Dismiss panel").click();
   await expect(button(page,"Play market")).toBeDisabled();
   await button(page,"Edit draft").click();
   await button(page,"Discard draft").click();
-  await expect(button(page,"+1")).toBeEnabled();
+  await expect(button(page,"Step 1 bar")).toBeEnabled();
 });
 
 test("RSI and pinch gestures cannot place a stop, a price tap finishes placement", async ({page,context}, info) => {
   test.skip(info.project.name !== "phone");
   await page.goto("/");
-  await button(page,"Play Random").click();
+  await button(page,"Open chart").click();
   await button(page,"Indicator settings").tap();
   await page.getByLabel("Relative strength index",{exact:true}).check();
   await button(page,"Dismiss panel").tap();
@@ -357,7 +359,7 @@ test("RSI and pinch gestures cannot place a stop, a price tap finishes placement
 test("cancel targets without exiting and delete an earlier chart drawing", async ({page,hasTouch}) => {
   const tap = (x: number,y: number) => hasTouch ? page.touchscreen.tap(x,y) : page.mouse.click(x,y);
   await page.goto("/");
-  await button(page,"Play Random").click();
+  await button(page,"Open chart").click();
   await button(page,"Long").click();
   await button(page,"Add TP 2 from TP 1").click();
   await button(page,"Cancel TP 1").click();
@@ -372,6 +374,7 @@ test("cancel targets without exiting and delete an earlier chart drawing", async
   await button(page,"Add TP 1").click();
   await expect(button(page,"Cancel TP 1")).toBeVisible();
   for (const ratio of [.3,.7]) {
+    if (await button(page,"Draw").isVisible()) await button(page,"Draw").click();
     await button(page,"Horizontal level").click();
     const box=(await page.locator(".plot").boundingBox())!;
     await tap(box.x+box.width*.35,box.y+box.height*ratio);
@@ -388,7 +391,7 @@ test("cancel targets without exiting and delete an earlier chart drawing", async
 
 test("trade card download matches the preview and reopens from history", async ({page}, info) => {
   await page.goto("/");
-  await button(page,"Play Random").click();
+  await button(page,"Open chart").click();
   await button(page,"Short").click();
   await expect(page.locator(".state")).toHaveText("open");
   await button(page,"Close position").click();
@@ -417,14 +420,14 @@ test("trade card download matches the preview and reopens from history", async (
   expect(file.equals(Buffer.from(data))).toBe(true);
   await download.saveAs(info.outputPath("sample-trade.png"));
   await button(page,"Review chart").click();
-  await button(page,"My Stats").click();
+  await button(page,"History").click();
   await page.locator(".historyrow").first().click();
   await button(page,"Trade card").click();
   await expect(link).toBeVisible();
   await dialog.getByRole("button", {name:"Next scenario"}).click();
   await expect(page.locator(".scenario-window")).toContainText("Trade the next");
   const current = await page.evaluate(async () => (await import("/src/records.ts")).active());
-  expect(current.manifest.scenario.episode).not.toBe(finished.manifest.scenario.episode);
+  expect(current.id).not.toBe(finished.id);
 });
 
 for (const outcome of ["stop", "target"] as const) {
@@ -432,7 +435,7 @@ for (const outcome of ["stop", "target"] as const) {
     const reducedMotion = outcome === "stop" && info.project.name === "tablet";
     await page.emulateMedia({ reducedMotion: reducedMotion ? "reduce" : "no-preference" });
     await page.goto("/");
-    await button(page, "Play Random").click();
+    await button(page, "Open chart").click();
     await button(page, "4h").click();
     await expect(button(page, "4h")).toHaveAttribute("aria-pressed", "true");
     await button(page, "Long").click();
@@ -458,7 +461,7 @@ for (const outcome of ["stop", "target"] as const) {
       await page.clock.install();
       await page.clock.pauseAt(new Date(Date.now() + 60_000));
     }
-    await button(page, "+1").click();
+    await button(page, "Step 1 bar").click();
     const dialog = page.getByRole("dialog");
     const plot = page.getByRole("region", {name:"Anonymous price chart"});
     const hit = plot.getByRole("status");
@@ -476,6 +479,7 @@ for (const outcome of ["stop", "target"] as const) {
       if (outcome === "target") await button(page, "Show trade card").click();
       else await page.clock.runFor(1400);
     }
+    if (outcome === "stop") await button(page, "Session summary").click();
     await expect(dialog.getByRole("button", {name:"Next scenario"})).toBeVisible();
     await expect(plot.locator(".execution-hit")).toHaveCount(0);
     const settled = (await snapshot(page)).events.at(-1).state;
@@ -489,15 +493,15 @@ for (const outcome of ["stop", "target"] as const) {
 
 test("a 4h step grows on the chart and returns control when no exit is hit", async ({ page }) => {
   await page.goto("/");
-  await button(page, "Play Random").click();
+  await button(page, "Open chart").click();
   await button(page, "4h").click();
   await expect(button(page, "4h")).toHaveAttribute("aria-pressed", "true");
   const opened = await snapshot(page);
-  await button(page, "+1").click();
+  await button(page, "Step 1 bar").click();
   const plot = page.getByRole("region", {name:"Anonymous price chart"});
   await expect(plot).toHaveAttribute("data-advancing", "true");
-  await expect(button(page, "+1")).toBeDisabled();
-  await expect(button(page, "+1")).toBeEnabled();
+  await expect(button(page, "Step 1 bar")).toBeDisabled();
+  await expect(button(page, "Step 1 bar")).toBeEnabled();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   const after = await snapshot(page);
   expect(after.events.at(-1).state.time).toBe(opened.manifest.scenario.anchor + 4 * 3600);
@@ -507,7 +511,7 @@ test("a 4h step grows on the chart and returns control when no exit is hit", asy
 test("TP1 pauses the chart with its share before TP2 and the final trade card", async ({page}, info) => {
   const separateSteps = info.project.name === "phone";
   await page.goto("/");
-  await button(page, "Play Random").click();
+  await button(page, "Open chart").click();
   await button(page, "1m").click();
   await expect(button(page, "1m")).toHaveAttribute("aria-pressed", "true");
   await button(page, "Long").click();
@@ -526,7 +530,7 @@ test("TP1 pauses the chart with its share before TP2 and the final trade card", 
   });
   await page.clock.install();
   await page.clock.pauseAt(new Date(Date.now() + 60_000));
-  await button(page, "+1").click();
+  await button(page, "Step 1 bar").click();
   const plot = page.getByRole("region", {name:"Anonymous price chart"});
   const hit = plot.locator(".chart-exit");
   const advanceTo = async (label: string) => {
@@ -542,21 +546,25 @@ test("TP1 pauses the chart with its share before TP2 and the final trade card", 
   await expect(page.getByRole("dialog")).toHaveCount(0);
   if (separateSteps) {
     await page.clock.runFor(1400);
-    await expect(button(page, "+1")).toBeEnabled();
+    await expect(button(page, "Step 1 bar")).toBeEnabled();
     await expect(page.locator(".state")).toHaveText("partial");
     await expect(page.getByRole("dialog")).toHaveCount(0);
-    await button(page, "+1").click();
+    await button(page, "Step 1 bar").click();
   }
   await advanceTo("TP 2 filled");
   await expect(hit).toContainText("50% closed · 0% remaining");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.clock.runFor(1400);
-  await expect(page.getByRole("dialog").getByRole("button", {name:"Next scenario"})).toBeVisible();
+  await expect(button(page,"Continue watching")).toBeVisible();
+  const revision = (await snapshot(page)).revision;
+  await button(page,"Continue watching").click();
+  await page.clock.runFor(2000);
+  expect((await snapshot(page)).revision).toBe(revision);
 });
 
 test("chart backpressure keeps the open position and retries only after the delay", async ({ page }) => {
   await page.goto("/");
-  await button(page, "Play Random").click();
+  await button(page, "Open chart").click();
   await button(page, "Long").click();
   await expect(page.locator(".state")).toHaveText("open");
   const before = await snapshot(page);
@@ -569,13 +577,37 @@ test("chart backpressure keeps the open position and retries only after the dela
       await route.continue();
     }
   });
-  await button(page, "+1").click();
+  await button(page, "Step 1 bar").click();
   await expect(page.getByRole("alert")).toContainText("5 seconds");
-  await button(page, "+1").click();
+  await button(page, "Step 1 bar").click();
   expect(requests).toBe(1);
   expect((await snapshot(page)).revision).toBe(before.revision);
   await page.clock.install();
   await page.clock.fastForward(6000);
-  await button(page, "+1").click();
+  await button(page, "Step 1 bar").click();
   await expect.poll(async () => (await snapshot(page)).revision).toBeGreaterThan(before.revision);
+});
+
+test("stale tabs cannot overwrite an entry and failed selection preserves the study", async ({page, context}, info) => {
+  test.skip(info.project.name !== "desktop");
+  await page.goto("/");
+  await button(page, "Open chart").click();
+  await expect(button(page, "Long")).toBeVisible();
+  const second = await context.newPage();
+  await second.goto(page.url());
+  await second.locator(".recent-studies .historyrow").first().click();
+  await expect(button(second, "Short")).toBeVisible();
+  await button(page, "Long").click();
+  await expect(button(page, "Undo")).toBeVisible();
+  await button(second, "Short").click();
+  await expect(second.getByRole("alert")).toContainText("Another tab");
+  await second.close();
+  const saved = await snapshot(page);
+  await button(page, "Workspace").click();
+  await page.route("**/api/scenarios/select?*", route => route.fulfill({
+    status:503, json:{code:"catalog",message:"The data service is temporarily unavailable."}
+  }));
+  await button(page, "Open chart").click();
+  await expect(page.getByRole("alert")).toContainText("unavailable");
+  expect(await snapshot(page)).toEqual(saved);
 });

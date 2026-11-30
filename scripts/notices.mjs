@@ -22,4 +22,4 @@ for (const [dir, entry] of Object.entries(lock.packages)) {
     );
   }
 }
-await writeFile("dist/THIRD-PARTY-LICENSES.txt", notices.join("\n\n"));
+await writeFile(path.join(process.env.WEB_DIST || "dist", "THIRD-PARTY-LICENSES.txt"), notices.join("\n\n"));

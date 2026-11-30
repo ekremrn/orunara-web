@@ -22,7 +22,6 @@ export type Manifest = {
   rule: string;
 };
 export type Source = {
-  venue: string;
   symbol: string;
   anchor: number;
   origin: string;

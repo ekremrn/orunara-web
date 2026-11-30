@@ -77,16 +77,13 @@ test("atomic revision, skip, conflicts and portable replay", async () => {
   const a = await save(attempt("1"), [page]);
   assert.deepEqual(await active(), a);
   await assert.rejects(save({ ...a, revision: 0 }), /Another tab/);
-  await assert.rejects(save(attempt("2")), /Another tab/);
+
   await save({ ...a, status: "skipped", finished: 2 });
   assert.equal(await active(), undefined);
-  await assert.rejects(
-    save({ ...attempt("different"), manifest: a.manifest }),
-    /already opened/,
-  );
+  await save({ ...attempt("different"), manifest: a.manifest });
   const bundle = await archive();
   await clearData();
-  assert.equal(await restore(bundle), 1);
+  assert.equal(await restore(bundle), 2);
   assert.equal(await restore(bundle), 0);
   const conflict = structuredClone(bundle);
   conflict.attempts[0].created = 999;
