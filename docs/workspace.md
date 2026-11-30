@@ -17,3 +17,5 @@ Before entry the header shows the style and the time available. Arcade shows the
 Use × beside a live TP to cancel it. Its share is distributed proportionally among the surviving targets. Canceling the last TP keeps the position open with its stop. Add TP reinstates a target. Tap a drawing or its endpoint, then choose Delete selected drawing to remove that drawing. Remove last drawing is also available on the toolbar.
 
 After a filled trade, Download PNG saves the same 1080 × 984 Orunara paper-trade card shown in the result dialog. Net return is realized P&L after fees divided by entry notional. R uses original risk. The card uses the first entry fill for its date and time, and includes up to 44 closing candles from the saved session interval. My Stats → session replay → Trade card reopens it. Unfilled sessions retain their summary.
+
+When the API asks the player to wait, the workspace shows the retry interval and pauses playback. Retry the action after the interval.

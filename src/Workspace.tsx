@@ -1,3 +1,4 @@
+import { RetryLaterError } from "./api";
 import { useEffect, useRef, useState } from "react";
 import {
   Play,
@@ -252,7 +253,8 @@ export function Workspace({
     let info = old.source;
     try {
       info = await source(old.manifest.scenario.id);
-    } catch {
+    } catch (error) {
+      if (error instanceof RetryLaterError) throw error;
       notify("Source details are temporarily unavailable.");
     }
     return {

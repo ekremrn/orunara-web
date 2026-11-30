@@ -24,3 +24,23 @@ test("send seen episodes and practice filters in one selection request", async (
     globalThis.fetch = original;
   }
 });
+
+test("a selection cooldown blocks repeated clicks and leaves other reads available", async () => {
+  const original = globalThis.fetch;
+  let calls = 0;
+  try {
+    globalThis.fetch = async () => {
+      calls++;
+      return calls === 1
+        ? Response.json({code: "rate_limited"}, {status: 429, headers: {"Retry-After": "60"}})
+        : Response.json({origin: "real"});
+    };
+    await assert.rejects(select(new Set()), /60 seconds/);
+    await assert.rejects(select(new Set()), /seconds/);
+    const {source} = await import("../src/api");
+    await source("existing");
+    assert.equal(calls, 2);
+  } finally {
+    globalThis.fetch = original;
+  }
+});

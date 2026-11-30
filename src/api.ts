@@ -36,7 +36,18 @@ export type Filters = {
 };
 const base = (import.meta.env?.VITE_API_BASE || "/api").replace(/\/$/, "");
 class MissingScenarioError extends Error {}
+export class RetryLaterError extends Error {
+  constructor(seconds: number) {
+    super(`Please try again in ${seconds} seconds.`);
+  }
+}
+const cooldowns = { select: 0, api: 0, chart: 0 };
 async function request(path: string, options?: RequestInit) {
+  const group = path.startsWith("/scenarios/select?") ? "select" : "api";
+  const chart = /\/(history|minutes)\?/.test(path);
+  const until = Math.max(cooldowns[group], chart ? cooldowns.chart : 0);
+  if (until > Date.now())
+    throw new RetryLaterError(Math.ceil((until - Date.now()) / 1000));
   let r: Response;
   try {
     r = await fetch(base + path, options);
@@ -47,6 +58,15 @@ async function request(path: string, options?: RequestInit) {
   }
   if (!r.ok) {
     const problem = await r.json().catch(() => ({}));
+    const retry = r.headers.get("Retry-After");
+    if (r.status === 429 || (r.status === 503 && retry !== null)) {
+      const delay = retry === null ? 60 : /^\d+$/.test(retry)
+        ? Number(retry) : Math.ceil((Date.parse(retry) - Date.now()) / 1000);
+      const seconds = Number.isFinite(delay) ? Math.max(1, delay) : 60;
+      const bucket = r.status === 503 && chart ? "chart" : group;
+      cooldowns[bucket] = Math.max(cooldowns[bucket], Date.now() + seconds * 1000);
+      throw new RetryLaterError(seconds);
+    }
     if (r.status === 404 && problem.code === "not_ready")
       throw new MissingScenarioError(problem.message);
     throw Error(problem.message || "The data service is unavailable.");

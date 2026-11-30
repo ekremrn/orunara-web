@@ -553,3 +553,29 @@ test("TP1 pauses the chart with its share before TP2 and the final trade card", 
   await page.clock.runFor(1400);
   await expect(page.getByRole("dialog").getByRole("button", {name:"Next scenario"})).toBeVisible();
 });
+
+test("chart backpressure keeps the open position and retries only after the delay", async ({ page }) => {
+  await page.goto("/");
+  await button(page, "Play Random").click();
+  await button(page, "Long").click();
+  await expect(page.locator(".state")).toHaveText("open");
+  const before = await snapshot(page);
+  let requests = 0;
+  await page.route("**/minutes?*", async route => {
+    requests++;
+    if (requests === 1) {
+      await route.fulfill({status: 503, headers: {"Retry-After": "5"}, json: {code: "chart_busy"}});
+    } else {
+      await route.continue();
+    }
+  });
+  await button(page, "+1").click();
+  await expect(page.getByRole("alert")).toContainText("5 seconds");
+  await button(page, "+1").click();
+  expect(requests).toBe(1);
+  expect((await snapshot(page)).revision).toBe(before.revision);
+  await page.clock.install();
+  await page.clock.fastForward(6000);
+  await button(page, "+1").click();
+  await expect.poll(async () => (await snapshot(page)).revision).toBeGreaterThan(before.revision);
+});
