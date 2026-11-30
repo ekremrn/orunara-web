@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- Pause at each take-profit fill on the main chart. Show the share of the original position closed at that target and the share still open before advancing to the next fill.
+
+- Animate large steps on the main chart and pause the active candle at the executed TP or SL before opening the trade card.
+
+- Show the trading window before entry and the duration on each step control. Trade cards highlight the opening date and UTC time, and results open the next scenario directly. Saved trade cards use the same presentation.
+
+- Added downloadable paper-trade PNGs to session results and historical replays. Updated the terminal with a session price change and a desktop position panel.
+
+- Cancel individual live targets, select and delete chart drawings, and see scenario style during play. Closing a session reveals the instrument, dates, fills and a replay starting at entry.
+
+- Added immediate Long/Short entries, on-chart target splitting, stable target numbers and optional precision controls. Fixed price-scale alignment, draft playback, touch placement, target overrides and entry-timeframe reporting. Older sessions and replays retain their execution evidence.
+
+- Select one random matching scenario in SQLite using the browser’s seen episode IDs.
+
+- Fixed Play Random and Start practice silently dismissing the confirmation when an active session already exists.
+
 - Added one-click Arcade, filtered Practice, anonymous normalized charts and a shared minute execution clock.
 - Added market and selected-level setups, up to three targets, editable protection, partial exits, deterministic fee accounting and read-only decision replay.
 - Added touch placement and drag handles, precision inputs, configurable local indicators, browser history, local statistics and portable import/export.

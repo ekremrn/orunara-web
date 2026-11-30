@@ -14,7 +14,7 @@ npm ci
 npm run dev
 ```
 
-Open **http://127.0.0.1:5173**. Choose **Play Random**. The fixture is synthetic and uses the same Garage, catalog, API and engine as a private real scenario. In the workspace choose **Setup**, select the current price or a level, adjust the stop and targets, and confirm. Advance with **+1**. **Finish** settles the position. Open **My Stats** to review the result. **Resume** restores an active session after refresh. Stop Vite with Ctrl+C and rerun `npm run dev` on the same origin to return.
+Open **http://127.0.0.1:5173**. Choose **Play Random**. The fixture is synthetic and uses the same Garage, catalog, API and engine as a private real scenario. Choose **Long** or **Short** to enter immediately, or **Order details** to plan a selected-level order. Drag the stop and target labels on the chart. Advance with **+1**. **Finish** settles the position. Open **My Stats** to review the result. **Resume** restores an active session after refresh. Stop Vite with Ctrl+C and rerun `npm run dev` on the same origin to return.
 
 ## Independent build and checks
 

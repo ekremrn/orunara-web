@@ -32,6 +32,7 @@ function App() {
   const [page, setPage] = useState<"home" | "workspace" | "stats" | "replay">(
       "home",
     ),
+    [playTrade, setPlayTrade] = useState(false),
     [attempt, setAttempt] = useState<Attempt>(),
     [current, setCurrent] = useState<Attempt>(),
     [sheet, setSheet] = useState(false),
@@ -51,6 +52,7 @@ function App() {
   }, []);
   async function start(mode: "Arcade" | "Practice", replace = false) {
     if (busy) return;
+    setConfirm(null);
     setBusy(true);
     notify("");
     try {
@@ -120,17 +122,18 @@ function App() {
     } catch (e) {
       notify(e instanceof Error ? e.message : "Network request failed.");
     } finally {
-      setConfirm(null);
       setBusy(false);
     }
   }
   function nav(p: "home" | "stats") {
+    setConfirm(null);
     notify("");
     setSheet(false);
     setPage(p);
     refresh();
   }
-  const replay = (a: Attempt) => {
+  const replay = (a: Attempt, play = false) => {
+    setPlayTrade(play);
     setAttempt(a);
     setPage("replay");
   };
@@ -162,7 +165,7 @@ function App() {
         </nav>
         <span className="local">
           <i />
-          Local workspace
+          Paper trading
         </span>
       </header>
       {message && (
@@ -194,8 +197,8 @@ function App() {
           <div className="chooser">
             <div className="choicebody">
               <span className="eyebrow">ARCADE</span>
-              <h2>Random session</h2>
-              <p>Open an unseen market with a fixed time budget.</p>
+              <h2>Open a paper trade</h2>
+              <p>Draw a market. See the trading style and time window before you enter.</p>
               <Btn primary disabled={busy} onClick={() => start("Arcade")}>
                 <Play size={16} />
                 {busy ? "Opening…" : "Play Random"}
@@ -279,6 +282,7 @@ function App() {
             <button
               className="menurow"
               onClick={() => {
+                setConfirm(null);
                 setAttempt(current);
                 setPage("workspace");
               }}
@@ -318,9 +322,11 @@ function App() {
               setAttempt(a);
               setCurrent(a.status === "active" ? a : undefined);
             }}
+            openingNext={busy}
             next={() => start(attempt.mode)}
             replay={page === "replay"}
-            openReplay={() => replay(attempt)}
+            playTrade={page === "replay" && playTrade}
+            openReplay={(play) => replay(attempt, play)}
             notify={notify}
           />
         )

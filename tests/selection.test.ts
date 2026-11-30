@@ -1,31 +1,25 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { select } from "../src/api";
-test("exhaust all pages and distinguish exhaustion from preparation and no matches", async () => {
+test("send seen episodes and practice filters in one selection request", async () => {
   const original = globalThis.fetch;
+  let calls = 0;
   try {
-    let calls = 0;
-    globalThis.fetch = async () =>
-      Response.json(
-        ++calls === 1
-          ? { items: [{ episode: "old" }], next: "page2" }
-          : { items: [{ episode: "new" }], next: "" },
-      );
-    assert.equal((await select(new Set(["old"]))).episode, "new");
-    assert.equal(calls, 2);
-    for (const [data, message] of [
-      [{ items: [{ episode: "old" }] }, "completed all"],
-      [{ items: [], eligible: 1 }, "No scenarios match"],
-      [{ items: [], pending: 1 }, "being prepared"],
-      [{ items: [], eligible: 0 }, "Insufficient"],
-    ] as const) {
-      globalThis.fetch = async () => Response.json(data);
-      await assert.rejects(select(new Set(["old"])), new RegExp(message));
-    }
-    globalThis.fetch = async () => {
-      throw Error("offline");
+    globalThis.fetch = async (input, options) => {
+      calls++;
+      const url = new URL(String(input), "http://fixture");
+      assert.equal(url.pathname, "/api/scenarios/select");
+      assert.equal(url.searchParams.get("style"), "scalp");
+      assert.equal(url.searchParams.has("interval"), false);
+      assert.equal(options?.method, "POST");
+      assert.deepEqual(JSON.parse(String(options.body)), ["old"]);
+      return calls === 1 ? Response.json({ episode: "new" }) :
+        Response.json({ message: "You've completed all currently available scenarios" }, {status: 404});
     };
-    await assert.rejects(select(new Set()), /Cannot reach/);
+    const pick = () => select(new Set(["old"]), { style: "scalp", interval: "5m", volatility: "", regime: "" });
+    assert.equal((await pick()).episode, "new");
+    await assert.rejects(pick(), /completed all/);
+    assert.equal(calls, 2);
   } finally {
     globalThis.fetch = original;
   }

@@ -76,12 +76,10 @@ export function Numeric({
         step={step}
         defaultValue={Number(value.toFixed(6))}
         onBlur={(e) => {
-          if (
-            e.target.value !== "" &&
-            Number.isFinite(e.target.valueAsNumber) &&
-            Math.abs(e.target.valueAsNumber - value) > 1e-7
-          )
-            onChange(e.target.valueAsNumber);
+          const next = e.target.valueAsNumber;
+          e.target.value = String(Number(value.toFixed(6)));
+          if (Number.isFinite(next) && Math.abs(next - value) > 1e-7)
+            onChange(next);
         }}
         onKeyDown={(e) => {
           if (e.key === "Enter") e.currentTarget.blur();

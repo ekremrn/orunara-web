@@ -35,10 +35,10 @@ export type Filters = {
   regime: string;
 };
 const base = (import.meta.env?.VITE_API_BASE || "/api").replace(/\/$/, "");
-async function request(path: string) {
+async function request(path: string, options?: RequestInit) {
   let r: Response;
   try {
-    r = await fetch(base + path);
+    r = await fetch(base + path, options);
   } catch {
     throw Error(
       "Cannot reach the data service. Check the local connection and retry.",
@@ -55,36 +55,15 @@ export const manifest = async (id: string): Promise<Manifest> =>
 export const source = async (id: string): Promise<Source> =>
   (await request("/scenarios/" + id + "/source")).json();
 export async function select(seen: Set<string>, filters?: Filters) {
-  let after = "",
-    total = 0,
-    selected: Scenario | undefined,
-    count = 0,
-    pending = 0,
-    eligible = 0;
-  do {
-    const q = new URLSearchParams({ after, market: "crypto-spot" });
-    for (const [k, v] of Object.entries(filters || {}))
-      if (v && k !== "interval") q.set(k, v);
-    const data = await (await request("/scenarios?" + q)).json();
-    for (const s of data.items as Scenario[]) {
-      total++;
-      if (!seen.has(s.episode) && Math.random() < 1 / ++count) selected = s;
-    }
-    after = data.next;
-    pending = data.pending;
-    eligible = data.eligible;
-  } while (after);
-  if (!selected)
-    throw Error(
-      total
-        ? "You've completed all currently available scenarios"
-        : pending
-          ? "Scenario data is being prepared."
-          : !eligible
-            ? "Insufficient verified market coverage."
-            : "No scenarios match these filters.",
-    );
-  return selected;
+  const query = new URLSearchParams({ market: "crypto-spot" });
+  for (const [key, value] of Object.entries(filters || {}))
+    if (value && key !== "interval") query.set(key, value);
+  const response = await request("/scenarios/select?" + query, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify([...seen]),
+  });
+  return (await response.json()) as Scenario;
 }
 export const decodeWire = (bytes: Uint8Array) =>
   fromBinary(CandlePageSchema, bytes);

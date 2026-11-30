@@ -16,6 +16,8 @@ import {
   Undo2,
   X,
 } from "lucide-react";
+import { chartStep, type ChartStepFrame } from "./chartStep";
+import { ResultDialog } from "./ResultDialog";
 import { Chart, type Level } from "./Chart";
 import { candles, manifest, source, type Page } from "./api";
 import {
@@ -25,6 +27,7 @@ import {
   floating,
   minute,
   moveStop,
+  outstanding,
   place,
   realized,
   setTargets,
@@ -51,30 +54,71 @@ type Props = {
   attempt: Attempt;
   onSave: (a: Attempt) => void;
   next: () => void;
+  openingNext: boolean;
   replay?: boolean;
-  openReplay: () => void;
+  openReplay: (playTrade?: boolean) => void;
+  playTrade?: boolean;
   notify: (s: string) => void;
 };
+function timeSpan(seconds: number, compact = false) {
+  let minutes = Math.max(0, Math.floor(seconds / 60));
+  const units = [[1440, "day", "d"], [60, "hour", "h"], [1, "minute", "m"]] as const;
+  const parts: string[] = [];
+  for (const [size, name, suffix] of units) {
+    const count = Math.floor(minutes / size);
+    minutes %= size;
+    if (count) parts.push(compact ? count + suffix : count + " " + name + (count === 1 ? "" : "s"));
+  }
+  return parts.join(" ") || (compact ? "0m" : "0 minutes");
+}
+
+function usesDefaultTarget(plan: Setup) {
+  if (plan.targets.length !== 1) return false;
+  if (plan.manualTarget !== undefined) return !plan.manualTarget;
+  const suggested = plan.entry + 2 * (plan.entry - plan.stop);
+  return Math.abs(plan.targets[0].price - suggested) <= 1e-8;
+}
+
+function marketDraftAt(plan: Setup, price: number): Setup {
+  if (!plan.market || plan.entry === price) return plan;
+  const targets = usesDefaultTarget(plan)
+    ? [{ price: price + 2 * (price - plan.stop), share: 100 }]
+    : plan.targets;
+  return { ...plan, entry: price, targets };
+}
+
 export function Workspace({
   attempt,
   onSave,
   next,
+  openingNext,
   replay = false,
   openReplay,
+  playTrade = false,
   notify,
 }: Props) {
   const ref = useRef(attempt);
   ref.current = attempt;
-  const [index, setIndex] = useState(0),
+  const [index, setIndex] = useState(() =>
+      playTrade
+        ? Math.max(
+            0,
+            attempt.events.findIndex((frame) => frame.state.fills.length > 0) -
+              1,
+          )
+        : 0,
+    ),
     [bars, setBars] = useState<Bar[]>([]),
     [options, setOptions] = useState<Prefs>(defaults),
     [panel, setPanel] = useState<"setup" | "indicators" | null>(null),
     [tool, setTool] = useState("browse"),
     [first, setFirst] = useState<{ t: number; p: number } | null>(null);
-  const [playing, setPlaying] = useState(false),
+  const [playing, setPlaying] = useState(playTrade),
     [speed, setSpeed] = useState("1"),
-    [busy, setBusy] = useState(false),
-    [confirmEnd, setConfirmEnd] = useState(false);
+    [working, setBusy] = useState(false),
+    [confirmEnd, setConfirmEnd] = useState(false),
+    [stepFrames, setStepFrames] = useState<ChartStepFrame[]>([]),
+    [resultDismissed, setResultDismissed] = useState(replay);
   const lock = useRef(false),
     alive = useRef(true),
     cache = useRef(new Map<string, Page>()),
@@ -83,13 +127,26 @@ export function Workspace({
   const a = attempt,
     sc = a.manifest.scenario,
     f = replay ? a.events[Math.min(index, a.events.length - 1)] : last(a),
-    st = f.state,
+    preview = stepFrames[0],
+    busy = working || !!preview,
+    st = preview?.state ?? f.state,
     m = 100 / (Number(sc.priceE8) / 1e8),
-    finished = a.status !== "active",
-    readonly = replay || finished,
+    finished = a.status !== "active" && !preview,
+    readonly = replay || finished || !!preview,
     live = st.status === "open" || st.status === "partial";
-  const draft = a.draft,
+  const draft =
+      !live && !readonly && a.draft
+        ? marketDraftAt(a.draft, st.price)
+        : undefined,
     levels: Level[] = [];
+  const targets = outstanding(st);
+  const usedIds = new Set([
+    ...targets.map((t) => t.id),
+    ...st.fills
+      .filter((f) => f.kind === "target")
+      .map((f, i) => f.targetId ?? i + 1),
+  ]);
+  const nextId = [1, 2, 3].find((id) => !usedIds.has(id));
   const shownDraft = !readonly && draft;
   if (shownDraft || live || st.status === "pending") {
     const plan = shownDraft || st.setup!;
@@ -106,15 +163,15 @@ export function Workspace({
         color: "#f17d89",
         editable: !readonly && (!!shownDraft || live),
       },
-      ...(shownDraft || st.status === "pending"
-        ? plan.targets
-        : st.targets
-      ).map((t, i) => ({
-        name: "TP " + (i + 1),
-        p: t.price,
-        color: "#54dca8",
-        editable: !readonly && (!!shownDraft || live),
-      })),
+      ...(shownDraft || st.status === "pending" ? plan.targets : targets).map(
+        (t, i) => ({
+          name: "TP " + (shownDraft ? i + 1 : (t.id ?? i + 1)),
+          share: "qty" in t ? (100 * Number(t.qty)) / st.remaining : t.share,
+          p: t.price,
+          color: "#54dca8",
+          editable: !readonly && (!!shownDraft || live),
+        }),
+      ),
     );
   }
   useEffect(() => {
@@ -136,21 +193,28 @@ export function Workspace({
     return () => {
       mounted = false;
     };
-  }, [f, a.minutes]);
+  }, [f.state.time, f.context, f.baseAt, f.interval, a.minutes]);
+  useEffect(() => {
+    if (!preview) return;
+    const timer = window.setTimeout(() => setStepFrames(frames => frames.slice(1)), preview.holdMs);
+    return () => window.clearTimeout(timer);
+  }, [preview]);
   function remember(p: Page) {
     cache.current.set(p.key, p);
     if (cache.current.size > 12)
       cache.current.delete(cache.current.keys().next().value!);
   }
-  async function commit(v: Attempt, pages: Page[] = []) {
+  async function commit(v: Attempt, pages: Page[] = [], frames: ChartStepFrame[] = []) {
     const updated = await save(v, pages);
+    if (!alive.current) return updated;
     pages.forEach(remember);
     ref.current = updated;
+    setStepFrames(frames);
     onSave(updated);
     return updated;
   }
   async function perform(work: () => Promise<unknown>) {
-    if (lock.current) return;
+    if (lock.current || preview) return;
     lock.current = true;
     setBusy(true);
     try {
@@ -205,7 +269,7 @@ export function Workspace({
       let old = ref.current,
         frame = last(old),
         s = frame.state;
-      if (old.status !== "active") return;
+      if (old.status !== "active" || (old.draft && !live)) return;
       let end = old.mode === "Arcade" ? sc.end : old.manifest.verifiedEnd;
       if (
         old.mode === "Practice" &&
@@ -224,6 +288,11 @@ export function Workspace({
       const keys = [...old.minutes],
         events = [...old.events],
         pages: Page[] = [];
+      const startFrame = frame;
+      const motion = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const longStep = n * durations[frame.interval] >= durations["4h"];
+      const capture = (motion && longStep) || live || s.status === "pending";
+      const elapsed: Bar[] = [];
       const lastKey = keys.at(-1);
       if (!prefetch.current && lastKey)
         prefetch.current = cache.current.get(lastKey) || (await chunk(lastKey));
@@ -266,17 +335,27 @@ export function Workspace({
           }
           if (s.status === "closed") break;
         }
+        if (capture) {
+          const consumed = (s.time - page.bars[0].t) / 60;
+          elapsed.push(...page.bars.slice(start, consumed));
+        }
         if (s.status === "closed") break;
         if (s.time < until)
           await new Promise((resolve) => setTimeout(resolve, 0));
       }
+      const changes = events.slice(old.events.length).map(event => event.state);
       frame = {
         ...frame,
         state: s,
         action: "Advance " + n + " × " + frame.interval,
       };
       events.push(frame);
-      let updated = { ...old, minutes: keys, events };
+      let updated: Attempt = {
+        ...old,
+        draft: undefined,
+        minutes: keys,
+        events,
+      };
       if (
         s.status === "closed" ||
         (s.time === end && (old.mode === "Arcade" || old.manifest.archiveEnd))
@@ -302,7 +381,15 @@ export function Workspace({
           "Continuous minute coverage ends here. Resume after sync or finish at this close.",
         );
       }
-      await commit(updated, pages);
+      let frames: ChartStepFrame[] = [];
+      const exits = s.fills.slice(startFrame.state.fills.length);
+      const hasExit = exits.some(fill => fill.kind === "target" || fill.kind === "stop");
+      if (elapsed.length && ((motion && longStep) || hasExit)) {
+        // Read the exact starting interval and cursor even after a fast interval switch.
+        const history = await evidence(old, startFrame, cache.current).catch(() => null);
+        if (history) frames = chartStep(history, elapsed, frame.interval, startFrame.state, changes, !motion);
+      }
+      await commit(updated, pages, frames);
     });
   }
   useEffect(() => {
@@ -377,12 +464,13 @@ export function Workspace({
       );
     });
   }
-  function original(): Setup {
+  function original(side: number): Setup {
     return {
       market: true,
       entry: st.price,
-      stop: st.price * 0.99,
-      targets: [{ price: st.price * 1.02, share: 100 }],
+      stop: st.price * (1 - side * 0.01),
+      targets: [{ price: st.price * (1 + side * 0.02), share: 100 }],
+      manualTarget: false,
       tag: "",
     };
   }
@@ -394,18 +482,21 @@ export function Workspace({
     pause();
     setPanel("setup");
     setTool("browse");
-    if (!draft) {
-      edit(st.status === "pending" ? structuredClone(st.setup!) : original());
-    }
+    if (!draft && st.status === "pending") edit(structuredClone(st.setup!));
   }
   function adjust(name: string, p: number) {
     if (!Number.isFinite(p) || p <= 0) return;
     if (draft) {
       const plan = structuredClone(draft);
-      if (name === "Entry") plan.entry = p;
-      else if (name === "Stop") plan.stop = p;
-      else plan.targets[Number(name.slice(3)) - 1].price = p;
-      if ((name === "Entry" || name === "Stop") && plan.targets.length === 1)
+      if (name === "Entry") {
+        plan.entry = p;
+        plan.market = false;
+      } else if (name === "Stop") plan.stop = p;
+      else {
+        plan.targets[Number(name.slice(3)) - 1].price = p;
+        plan.manualTarget = true;
+      }
+      if ((name === "Entry" || name === "Stop") && usesDefaultTarget(draft))
         plan.targets[0].price = plan.entry + 2 * (plan.entry - plan.stop);
       edit(plan);
     } else if (live) {
@@ -419,18 +510,89 @@ export function Workspace({
           () => moveStop(st, p),
         );
       else {
-        const ix = Number(name.slice(3)) - 1;
+        const id = Number(name.slice(3));
         act("Edit targets", () =>
           setTargets(
             st,
-            st.targets.map((t, i) => ({
-              price: ix === i ? p : t.price,
+            targets.map((t) => ({
+              id: t.id,
+              price: id === t.id ? p : t.price,
               share: (100 * t.qty) / st.remaining,
             })),
           ),
         );
       }
     }
+  }
+  function splitTarget(id: number) {
+    const parent = targets.find((t) => t.id === id);
+    if (!parent || !nextId || !live || readonly) return;
+    const edge =
+      st.side === 1
+        ? Math.max(...targets.map((t) => t.price))
+        : Math.min(...targets.map((t) => t.price));
+    const parts = targets.map((t) => ({
+      id: t.id,
+      price: t.price,
+      share: (100 * t.qty) / st.remaining / (t.id === id ? 2 : 1),
+    }));
+    parts.push({
+      id: nextId,
+      price: edge + st.side * st.initialRisk,
+      share: (50 * parent.qty) / st.remaining,
+    });
+    act("Add TP " + nextId, () => setTargets(st, parts));
+  }
+  function cancelTarget(id: number) {
+    const kept = targets.filter((t) => t.id !== id);
+    const total = kept.reduce((sum, t) => sum + t.qty, 0);
+    act("Cancel TP " + id, () =>
+      setTargets(
+        st,
+        kept.map((t) => ({
+          id: t.id,
+          price: t.price,
+          share: (100 * t.qty) / total,
+        })),
+      ),
+    );
+  }
+  function restoreTarget() {
+    if (!nextId) return;
+    const edge =
+      st.side === 1
+        ? Math.max(st.price, st.entry)
+        : Math.min(st.price, st.entry);
+    act("Add TP " + nextId, () =>
+      setTargets(st, [
+        { id: nextId, price: edge + st.side * st.initialRisk, share: 100 },
+      ]),
+    );
+  }
+  function deleteDrawing(index: number) {
+    if (readonly) return;
+    pause();
+    void perform(() =>
+      record("Remove drawing", {
+        drawings: f.drawings.filter((_, i) => i !== index),
+      }),
+    );
+  }
+  function allocateTarget(id: number, percent: number) {
+    const parent = targets.find((t) => t.id === id)!;
+    act("Edit target allocation", () =>
+      setTargets(
+        st,
+        targets.map((t) => ({
+          id: t.id,
+          price: t.price,
+          share:
+            t.id === id
+              ? percent
+              : ((100 - percent) * t.qty) / (st.remaining - parent.qty),
+        })),
+      ),
+    );
   }
   function act(label: string, calc: () => State) {
     pause();
@@ -513,6 +675,14 @@ export function Workspace({
       setConfirmEnd(false);
       pause();
     });
+  const arcade = a.mode === "Arcade";
+  const remainingTime = Math.max(0, (arcade ? sc.end : a.manifest.verifiedEnd) - st.time);
+  function stepSpan(n: number) {
+    // At a temporary Practice boundary the next click checks for new coverage.
+    const desired = n * durations[f.interval];
+    const refreshAtBoundary = !arcade && !remainingTime && !a.manifest.archiveEnd;
+    return timeSpan(refreshAtBoundary ? desired : Math.min(desired, remainingTime), true);
+  }
   const editor = panel === "setup" && !readonly;
   return (
     <main className="workspace">
@@ -526,10 +696,23 @@ export function Workspace({
                 : "CHART WORKSPACE"}
           </div>
           <h1>
-            {a.mode}
+            {finished && a.source ? a.source.symbol : a.mode}
             <span className="slash">/</span>
-            <small>Crypto spot</small>
+            <small>Crypto spot · {sc.style}</small>
           </h1>
+          {!replay && !finished && (
+            <p className="scenario-window">
+              {arcade ? (
+                <>
+                  {st.time === sc.anchor ? "Trade the next " : "Trading window · "}
+                  <strong>{timeSpan(sc.end - sc.anchor)}</strong>
+                  {st.time > sc.anchor && <span> · {timeSpan(remainingTime, true)} left</span>}
+                </>
+              ) : (
+                <>Open-ended practice<span> · {timeSpan(remainingTime, true)} of verified data ahead</span></>
+              )}
+            </p>
+          )}
         </div>
         <div className="clock">
           <Clock3 size={16} />
@@ -603,6 +786,9 @@ export function Workspace({
                 {f.interval}
               </span>
               <strong>{(st.price * m).toFixed(3)}</strong>
+              <span className={(st.price*m >= 100 ? "market-gain" : "market-loss") + " quote-change"} title="Change since scenario open">
+                {st.price*m >= 100 ? "+" : ""}{(st.price*m-100).toFixed(2)}%
+              </span>
               {options.showEMA && <small>EMA {options.ema}</small>}
               {options.showRSI && <small>RSI {options.rsi}</small>}
               {bars.length <
@@ -612,7 +798,9 @@ export function Workspace({
                 ) && <small>Indicator warming up</small>}
             </div>
             <Chart
-              bars={bars}
+              bars={preview?.bars ?? bars}
+              advancing={!!preview}
+              exit={preview?.exit}
               multiple={m}
               interval={f.interval}
               prefs={options}
@@ -620,6 +808,10 @@ export function Workspace({
               levels={levels}
               drawings={f.drawings}
               tool={readonly ? "browse" : tool}
+              nextTarget={live && !readonly ? nextId : undefined}
+              onCancelTarget={live && !readonly ? cancelTarget : undefined}
+              onDeleteDrawing={deleteDrawing}
+              onSplit={splitTarget}
               onTap={tap}
               onDrag={adjust}
               onOlder={older}
@@ -689,169 +881,157 @@ export function Workspace({
                     onChange={(v) => updatePrefs({ ...options, rsi: v })}
                   />
                 </>
+              ) : !draft ? (
+                <div className="order-side">
+                  <span>Plan a position</span>
+                  {[1, -1].map((side) => (
+                    <Btn key={side} onClick={() => edit(original(side))}>
+                      {side === 1 ? "Plan long" : "Plan short"}
+                    </Btn>
+                  ))}
+                </div>
               ) : (
-                draft && (
-                  <>
-                    <Select
-                      label="Entry method"
-                      options={["Current price", "Selected level"]}
-                      value={draft.market ? "Current price" : "Selected level"}
-                      onChange={(v) =>
-                        edit({
-                          ...draft,
-                          market: v === "Current price",
-                          entry: v === "Current price" ? st.price : draft.entry,
-                        })
-                      }
+                <>
+                  <Select
+                    label="Entry method"
+                    options={["Current price", "Selected level"]}
+                    value={draft.market ? "Current price" : "Selected level"}
+                    onChange={(v) =>
+                      edit({
+                        ...draft,
+                        market: v === "Current price",
+                        entry: v === "Current price" ? st.price : draft.entry,
+                      })
+                    }
+                  />
+                  <div className="twocol">
+                    <Numeric
+                      label="Entry level"
+                      value={draft.entry * m}
+                      step={0.01}
+                      onChange={(v) => adjust("Entry", v / m)}
                     />
-                    <div className="twocol">
+                    <Numeric
+                      label="Stop level"
+                      value={draft.stop * m}
+                      step={0.01}
+                      onChange={(v) => adjust("Stop", v / m)}
+                    />
+                  </div>
+                  <Btn
+                    onClick={() => {
+                      setPanel(null);
+                      if (draft.market) {
+                        setTool("stop");
+                      } else setTool("entry");
+                    }}
+                  >
+                    <MousePointer2 size={15} />
+                    Place on chart
+                  </Btn>
+                  {draft.targets.map((t, i) => (
+                    <div className="twocol" key={i}>
                       <Numeric
-                        label="Entry level"
-                        value={draft.entry * m}
+                        label={"Target " + (i + 1)}
+                        value={t.price * m}
                         step={0.01}
-                        onChange={(v) => {
-                          const entry = v / m;
+                        onChange={(v) => adjust("TP " + (i + 1), v / m)}
+                      />
+                      <Numeric
+                        label={"Allocation " + (i + 1) + " (%)"}
+                        value={t.share}
+                        step={1}
+                        onChange={(v) =>
                           edit({
                             ...draft,
-                            market: false,
-                            entry,
-                            targets:
-                              draft.targets.length === 1
-                                ? [
-                                    {
-                                      price: entry + 2 * (entry - draft.stop),
-                                      share: 100,
-                                    },
-                                  ]
-                                : draft.targets,
+                            targets: draft.targets.map((x, j) =>
+                              i === j ? { ...x, share: v } : x,
+                            ),
+                          })
+                        }
+                      />
+                    </div>
+                  ))}
+                  <div className="row">
+                    {draft.targets.length < 3 && (
+                      <Btn
+                        onClick={() => {
+                          const n = draft.targets.length + 1,
+                            share = Math.floor(100 / n);
+                          edit({
+                            ...draft,
+                            targets: [
+                              ...draft.targets,
+                              {
+                                price:
+                                  draft.targets.at(-1)!.price +
+                                  (draft.entry - draft.stop),
+                                share,
+                              },
+                            ].map((x, i) => ({
+                              ...x,
+                              share:
+                                i === n - 1 ? 100 - (n - 1) * share : share,
+                            })),
                           });
                         }}
-                      />
-                      <Numeric
-                        label="Stop level"
-                        value={draft.stop * m}
-                        step={0.01}
-                        onChange={(v) => adjust("Stop", v / m)}
-                      />
-                    </div>
-                    <Btn
-                      onClick={() => {
-                        setPanel(null);
-                        if (draft.market) {
-                          setTool("stop");
-                        } else setTool("entry");
-                      }}
-                    >
-                      <MousePointer2 size={15} />
-                      Place on chart
-                    </Btn>
-                    {draft.targets.map((t, i) => (
-                      <div className="twocol" key={i}>
-                        <Numeric
-                          label={"Target " + (i + 1)}
-                          value={t.price * m}
-                          step={0.01}
-                          onChange={(v) => adjust("TP " + (i + 1), v / m)}
-                        />
-                        <Numeric
-                          label={"Allocation " + (i + 1) + " (%)"}
-                          value={t.share}
-                          step={1}
-                          onChange={(v) =>
-                            edit({
-                              ...draft,
-                              targets: draft.targets.map((x, j) =>
-                                i === j ? { ...x, share: v } : x,
-                              ),
-                            })
-                          }
-                        />
-                      </div>
-                    ))}
-                    <div className="row">
-                      {draft.targets.length < 3 && (
-                        <Btn
-                          onClick={() => {
-                            const n = draft.targets.length + 1,
-                              share = Math.floor(100 / n);
-                            edit({
-                              ...draft,
-                              targets: [
-                                ...draft.targets,
-                                {
-                                  price:
-                                    draft.targets.at(-1)!.price +
-                                    (draft.entry - draft.stop),
-                                  share,
-                                },
-                              ].map((x, i) => ({
+                      >
+                        <Plus size={14} />
+                        Add target
+                      </Btn>
+                    )}
+                    {draft.targets.length > 1 && (
+                      <Btn
+                        aria-label="Remove last target"
+                        onClick={() =>
+                          edit({
+                            ...draft,
+                            targets: draft.targets
+                              .slice(0, -1)
+                              .map((x, _, arr) => ({
                                 ...x,
-                                share:
-                                  i === n - 1 ? 100 - (n - 1) * share : share,
+                                share: 100 / arr.length,
                               })),
-                            });
-                          }}
-                        >
-                          <Plus size={14} />
-                          Add target
-                        </Btn>
-                      )}
-                      {draft.targets.length > 1 && (
-                        <Btn
-                          aria-label="Remove last target"
-                          onClick={() =>
-                            edit({
-                              ...draft,
-                              targets: draft.targets
-                                .slice(0, -1)
-                                .map((x, _, arr) => ({
-                                  ...x,
-                                  share: 100 / arr.length,
-                                })),
-                            })
-                          }
-                        >
-                          <Minus size={14} />
-                        </Btn>
-                      )}
-                    </div>
-                    <Select
-                      label="Setup tag"
-                      options={[
-                        "None",
-                        "Breakout",
-                        "Retest",
-                        "Reversal",
-                        "Trend following",
-                      ]}
-                      value={draft.tag || "None"}
-                      onChange={(v) =>
-                        edit({ ...draft, tag: v === "None" ? "" : v })
-                      }
-                    />
-                    <Btn
-                      primary
-                      disabled={busy}
-                      onClick={() =>
-                        act("Confirm setup", () => place(st, draft))
-                      }
-                    >
-                      Confirm {draft.stop < draft.entry ? "long" : "short"}{" "}
-                      setup
-                    </Btn>
-                    <Btn
-                      onClick={() => {
-                        void perform(async () => {
-                          await commit({ ...ref.current, draft: undefined });
-                          setPanel(null);
-                          setTool("browse");
-                        });
-                      }}
-                    >
-                      Discard draft
-                    </Btn>
-                  </>
-                )
+                          })
+                        }
+                      >
+                        <Minus size={14} />
+                      </Btn>
+                    )}
+                  </div>
+                  <Select
+                    label="Setup tag"
+                    options={[
+                      "None",
+                      "Breakout",
+                      "Retest",
+                      "Reversal",
+                      "Trend following",
+                    ]}
+                    value={draft.tag || "None"}
+                    onChange={(v) =>
+                      edit({ ...draft, tag: v === "None" ? "" : v })
+                    }
+                  />
+                  <Btn
+                    primary
+                    disabled={busy}
+                    onClick={() => act("Confirm setup", () => place(st, draft))}
+                  >
+                    Confirm {draft.stop < draft.entry ? "long" : "short"} setup
+                  </Btn>
+                  <Btn
+                    onClick={() => {
+                      void perform(async () => {
+                        await commit({ ...ref.current, draft: undefined });
+                        setPanel(null);
+                        setTool("browse");
+                      });
+                    }}
+                  >
+                    Discard draft
+                  </Btn>
+                </>
               )}
             </aside>
           )}
@@ -884,11 +1064,14 @@ export function Workspace({
               <span>
                 {index + 1}/{a.events.length}
               </span>
+              {a.status === "trade" && <Btn onClick={() => {pause(); setResultDismissed(false);}}>Trade card</Btn>}
             </>
+          ) : preview?.exit && preview.state.status === "closed" ? (
+            <Btn onClick={() => setStepFrames([])}>Show trade card</Btn>
           ) : !finished ? (
             <>
               <Btn
-                disabled={busy || (!!draft && panel === "setup")}
+                disabled={busy || !!draft || panel === "setup"}
                 aria-label={playing ? "Pause playback" : "Play market"}
                 onClick={() => setPlaying(!playing)}
               >
@@ -905,22 +1088,63 @@ export function Workspace({
                   </option>
                 ))}
               </select>
-              <Btn disabled={busy} onClick={() => step(1)}>
+              <Btn
+                disabled={busy || !!draft || panel === "setup"}
+                aria-label="+1"
+                aria-description={"Advance up to " + stepSpan(1)}
+                onClick={() => step(1)}
+              >
                 <StepForward size={16} />
-                +1
+                +1 <small className="step-span">{stepSpan(1)}</small>
               </Btn>
-              <Btn disabled={busy} onClick={() => step(5)}>
+              <Btn
+                disabled={busy || !!draft || panel === "setup"}
+                aria-label="+5"
+                aria-description={"Advance up to " + stepSpan(5)}
+                onClick={() => step(5)}
+              >
                 <ChevronsRight size={16} />
-                +5
+                +5 <small className="step-span">{stepSpan(5)}</small>
               </Btn>
               <span className="spacer" />
+              {!live &&
+                !draft &&
+                st.status !== "pending" &&
+                panel !== "setup" && (
+                  <div className="quick-order">
+                    <small>SL 1% · TP 2R</small>
+                    {[1, -1].map((side) => (
+                      <Btn
+                        key={side}
+                        className={side === 1 ? "buy" : "sell"}
+                        disabled={busy}
+                        onClick={() =>
+                          act(side === 1 ? "Open long" : "Open short", () =>
+                            place(st, original(side)),
+                          )
+                        }
+                      >
+                        {side === 1 ? "Long" : "Short"}
+                      </Btn>
+                    ))}
+                  </div>
+                )}
+              {live && !targets.length && nextId && (
+                <Btn onClick={restoreTarget} disabled={busy}>
+                  Add TP {nextId}
+                </Btn>
+              )}
               {!live && (
-                <Btn primary onClick={startSetup} disabled={busy}>
-                  <Plus size={16} />
-                  Setup
+                <Btn onClick={startSetup} disabled={busy}>
+                  {draft
+                    ? "Edit draft"
+                    : st.status === "pending"
+                      ? "Edit order"
+                      : "Order details"}
                 </Btn>
               )}
               <Btn
+                disabled={busy}
                 onClick={() => {
                   pause();
                   setConfirmEnd(true);
@@ -931,14 +1155,25 @@ export function Workspace({
             </>
           ) : (
             <>
-              <Btn primary onClick={next}>
-                Next scenario <ArrowRight size={16} />
+              <Btn primary disabled={openingNext} onClick={next}>
+                {openingNext ? "Opening…" : "Next scenario"} <ArrowRight size={16} />
               </Btn>
-              <Btn onClick={openReplay}>View replay</Btn>
+              <Btn onClick={() => setResultDismissed(false)}>
+                Session summary
+              </Btn>
+              <Btn onClick={() => openReplay()}>View replay</Btn>
             </>
           )}
         </div>
       </section>
+      {finished && !resultDismissed && (
+        <ResultDialog
+          attempt={a}
+          review={() => setResultDismissed(true)}
+          next={() => { setResultDismissed(true); next(); }}
+          replay={replay ? undefined : () => openReplay(true)}
+        />
+      )}
       {confirmEnd && (
         <div className="confirmation" role="alert">
           <span>
@@ -992,22 +1227,40 @@ export function Workspace({
             </div>
             {live && !readonly && (
               <div className="manage" onFocusCapture={pause}>
-                <Numeric
-                  label="Protective stop"
-                  value={st.stop * m}
-                  step={0.01}
-                  onChange={(v) => adjust("Stop", v / m)}
-                />
-                {st.targets.map((t, i) => (
-                  <Numeric
-                    key={i}
-                    label={"Outstanding TP " + (i + 1)}
-                    value={t.price * m}
-                    step={0.01}
-                    onChange={(v) => adjust("TP " + (i + 1), v / m)}
-                  />
-                ))}
-                <Btn onClick={() => adjust("Stop", st.entry)}>
+                <details className="precision">
+                  <summary>Position details</summary>
+                  <div className="manage">
+                    <Numeric
+                      label="Protective stop"
+                      value={st.stop * m}
+                      step={0.01}
+                      onChange={(v) => adjust("Stop", v / m)}
+                    />
+                    {targets.map((t) => (
+                      <Numeric
+                        key={t.id}
+                        label={"Outstanding TP " + t.id}
+                        value={t.price * m}
+                        step={0.01}
+                        onChange={(v) => adjust("TP " + t.id, v / m)}
+                      />
+                    ))}
+                    {targets.length > 1 &&
+                      targets.map((t) => (
+                        <Numeric
+                          key={t.id}
+                          label={"TP " + t.id + " share (%)"}
+                          value={(100 * t.qty) / st.remaining}
+                          step={1}
+                          onChange={(v) => allocateTarget(t.id, v)}
+                        />
+                      ))}
+                  </div>
+                </details>
+                <Btn
+                  disabled={st.side * (st.price - st.entry) <= 0}
+                  onClick={() => adjust("Stop", st.entry)}
+                >
                   Move to entry
                 </Btn>
                 <Btn
@@ -1058,6 +1311,14 @@ export function Workspace({
             {f.drawings.map((d, i) => (
               <div className="manage" key={i}>
                 <span>{d.kind}</span>
+                {!readonly && (
+                  <Btn
+                    aria-label={"Delete drawing " + (i + 1)}
+                    onClick={() => deleteDrawing(i)}
+                  >
+                    Delete
+                  </Btn>
+                )}
                 {d.points.map((pt, j) =>
                   readonly ? (
                     <small key={j}>
@@ -1084,7 +1345,7 @@ export function Workspace({
           <p className="source">
             {a.source.symbol} ·{" "}
             {new Date(sc.anchor * 1000).toISOString().slice(0, 10)} ·{" "}
-            {a.source.venue} · {sc.origin}
+            {sc.origin === "real" ? "Historical market" : "Synthetic scenario"}
           </p>
         )}
         {finished && !replay && <p>{last(a).action}</p>}
@@ -1093,7 +1354,7 @@ export function Workspace({
         <span>
           Modeled fee 0.05% per fill ·{" "}
           {sc.origin === "real"
-            ? "Binance Vision · CC BY-NC-SA 4.0"
+            ? <a href="/NOTICE.txt" target="_blank" rel="noreferrer">Market data credits</a>
             : "Deterministic synthetic data"}
         </span>
         <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">

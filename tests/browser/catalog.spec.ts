@@ -4,7 +4,7 @@ test("clamp a weekly Arcade step, exhaust unseen episodes, and restore replay on
   browser,
 }, info) => {
   test.skip(info.project.name !== "desktop");
-  await page.route("**/api/scenarios?*", (route) => {
+  await page.route("**/api/scenarios/select?*", (route) => {
     const u = new URL(route.request().url());
     u.searchParams.set("origin", "synthetic");
     return route.continue({ url: u.toString() });
@@ -16,7 +16,8 @@ test("clamp a weekly Arcade step, exhaust unseen episodes, and restore replay on
     page.getByRole("button", { name: "1W", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: "+5", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Next scenario" })).toBeVisible(
+  const next = page.getByRole("dialog").getByRole("button", { name: "Next scenario" });
+  await expect(next).toBeVisible(
     { timeout: 45000 },
   );
   const first = await page.evaluate(async () => {
@@ -32,11 +33,11 @@ test("clamp a weekly Arcade step, exhaust unseen episodes, and restore replay on
     catalog.items.map((s: { episode: string }) => s.episode),
   ).size;
   for (let i = 1; i < episodes; i++) {
-    await page.getByRole("button", { name: "Next scenario" }).click();
+    await next.click();
     await page.getByRole("button", { name: "Finish", exact: true }).click();
     await page.getByRole("button", { name: "Finish now" }).click();
   }
-  await page.getByRole("button", { name: "Next scenario" }).click();
+  await next.click();
   await expect(page.getByRole("alert")).toContainText(
     "You've completed all currently available scenarios",
   );
@@ -80,7 +81,7 @@ test("private real segment reaches the chart and a settled attempt", async ({
   test.skip(
     process.env.ORUNARA_REAL_CHECK !== "1" || info.project.name !== "desktop",
   );
-  await page.route("**/api/scenarios?*", (route) => {
+  await page.route("**/api/scenarios/select?*", (route) => {
     const u = new URL(route.request().url());
     u.searchParams.set("origin", "real");
     return route.continue({ url: u.toString() });
@@ -89,10 +90,17 @@ test("private real segment reaches the chart and a settled attempt", async ({
   await page.getByRole("button", { name: "Play Random" }).click();
   await expect(page.locator(".quote")).toContainText("HISTORICAL");
   await expect(page.locator(".quote strong")).toHaveText("100.000");
-  await page.getByRole("button", { name: "Setup", exact: true }).click();
-  await page.getByRole("button", { name: "Confirm long setup" }).click();
-  await page.getByRole("button", { name: "+1", exact: true }).click();
+  const reveal = page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/source"));
+  await page.getByRole("button", { name: "Long", exact: true }).click();
+  await expect(page.locator(".state")).toHaveText("open");
   await page.getByRole("button", { name: "Finish", exact: true }).click();
   await page.getByRole("button", { name: "Finish now" }).click();
-  await expect(page.locator(".source")).toContainText("BTCUSDT");
+  const source = await (await reveal).json();
+  expect(source.origin).toBe("real");
+  expect(source.symbol).toBeTruthy();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText(source.symbol);
+  await expect(dialog).toContainText("Historical market");
+  await dialog.getByRole("button",{name:"Replay trade"}).click();
+  await expect(page.getByText("READ-ONLY REPLAY")).toBeVisible();
 });

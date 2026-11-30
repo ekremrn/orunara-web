@@ -23,9 +23,13 @@ export async function evidence(
           ...p.bars.filter((b) => b.t >= after && b.t < f.state.time),
         );
     }
-  const extra = aggregate(minutes, f.interval, f.state.time);
+  return appendMinutes(history, minutes, f.interval, f.state.time);
+}
+
+export function appendMinutes(history: Bar[], minutes: Bar[], interval: string, until: number) {
+  const extra = aggregate(minutes, interval, until);
   if (extra.length && history.at(-1)?.t === extra[0].t) {
-    const h = history.pop()!,
+    const h = history[history.length - 1],
       v = extra[0];
     extra[0] = {
       ...v,
@@ -34,6 +38,7 @@ export async function evidence(
       l: Math.min(h.l, v.l),
       v: h.v + v.v,
     };
+    return history.slice(0, -1).concat(extra);
   }
   return history.concat(extra);
 }

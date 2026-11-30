@@ -7,12 +7,13 @@ export type Bar = {
   c: number;
   v: number;
 };
-export type Target = { price: number; share: number };
+export type Target = { price: number; share: number; id?: number };
 export type Setup = {
   entry: number;
   stop: number;
   targets: Target[];
   market: boolean;
+  manualTarget?: boolean;
   tag: string;
 };
 export type Fill = {
@@ -20,6 +21,7 @@ export type Fill = {
   price: number;
   qty: number;
   fee: number;
+  targetId?: number;
   kind: "entry" | "target" | "stop" | "manual" | "settlement";
 };
 export type State = {
@@ -34,7 +36,7 @@ export type State = {
   stop: number;
   initialRisk: number;
   remaining: number;
-  targets: { price: number; qty: number }[];
+  targets: { price: number; qty: number; id?: number }[];
   gross: number;
   fees: number;
   fills: Fill[];
@@ -90,7 +92,8 @@ function checkTargets(list: Target[], reference: number, side: number) {
 }
 function allocate(list: Target[], qty: number, side: number) {
   let left = qty;
-  return [...list]
+  return list
+    .map((t, i) => ({ ...t, id: t.id ?? i + 1 }))
     .sort((a, b) => side * (a.price - b.price))
     .map((t, i) => {
       const size =
@@ -99,7 +102,7 @@ function allocate(list: Target[], qty: number, side: number) {
           : Math.min(left, Math.floor(((qty * t.share) / 100) * 1e10) / 1e10);
       if (size <= 0) throw Error("Target allocation is too small.");
       left -= size;
-      return { price: t.price, qty: size };
+      return { price: t.price, qty: size, id: t.id };
     });
 }
 function fill(s: State, price: number, qty: number, kind: Fill["kind"]) {
@@ -157,17 +160,46 @@ export function cancel(prev: State) {
     notes: [...prev.notes, "Pending setup cancelled."],
   };
 }
-function exit(s: State, price: number, qty: number, kind: Fill["kind"]) {
+function exit(
+  s: State,
+  price: number,
+  qty: number,
+  kind: Fill["kind"],
+  targetId?: number,
+) {
   qty = Math.min(qty, s.remaining);
   s.gross += s.side * (price - s.entry) * qty;
   s.remaining -= qty;
   fill(s, price, qty, kind);
+  if (targetId !== undefined) s.fills.at(-1)!.targetId = targetId;
   if (s.remaining < 1e-12) {
     s.remaining = 0;
     s.targets = [];
     s.status = "closed";
   } else s.status = "partial";
 }
+// The minute stores its final state and the chosen fill sequence. Recover only
+// the intermediate exits for display, using the same accounting as execution.
+export function exitStates(before: State, after: State): State[] {
+  const fills = after.fills.slice(before.fills.length);
+  const last = fills.at(-1);
+  if (last?.kind !== "target" && last?.kind !== "stop") return [];
+  if (!fills.slice(0, -1).some(fill => fill.kind === "target")) return [after];
+
+  const working = copy(before);
+  working.time = after.time;
+  const states: State[] = [];
+  for (const fill of fills.slice(0, -1)) {
+    if (fill.kind === "entry") enter(working, fill.price);
+    if (fill.kind === "target") {
+      working.targets.shift();
+      exit(working, fill.price, fill.qty, "target", fill.targetId);
+      states.push(copy(working));
+    }
+  }
+  return [...states, after];
+}
+
 export function moveStop(prev: State, price: number) {
   if (
     !live(prev) ||
@@ -179,8 +211,13 @@ export function moveStop(prev: State, price: number) {
     );
   return { ...prev, stop: price };
 }
+export function outstanding(s: State) {
+  const filled = s.fills.filter((f) => f.kind === "target").length;
+  return s.targets.map((t, i) => ({ ...t, id: t.id ?? filled + i + 1 }));
+}
 export function setTargets(prev: State, targets: Target[]) {
   if (!live(prev)) throw Error("Open a position first.");
+  if (!targets.length) return { ...prev, targets: [] };
   checkTargets(
     targets,
     prev.side === 1
@@ -205,7 +242,8 @@ export function close(
   const s = copy(prev);
   exit(s, s.price, s.remaining * fraction, kind);
   if (s.remaining) {
-    const shares = prev.targets.map((t) => ({
+    const shares = outstanding(prev).map((t) => ({
+      id: t.id,
       price: t.price,
       share: (100 * t.qty) / prev.remaining,
     }));
@@ -227,7 +265,7 @@ function opening(s: State, open: number) {
   }
   while (s.targets.length && s.side * (open - s.targets[0].price) >= 0) {
     const target = s.targets.shift()!;
-    exit(s, open, target.qty, "target");
+    exit(s, open, target.qty, "target", target.id);
   }
 }
 function leg(s: State, from: number, to: number) {
@@ -244,7 +282,7 @@ function leg(s: State, from: number, to: number) {
   }
   while (s.targets.length && s.side * (to - s.targets[0].price) >= 0) {
     const t = s.targets.shift()!;
-    exit(s, t.price, t.qty, "target");
+    exit(s, t.price, t.qty, "target", t.id);
   }
 }
 export function minute(prev: State, b: Bar): State {

@@ -11,6 +11,12 @@ import {
 } from "./records";
 import { realized } from "./engine";
 import { Btn, Select, signed } from "./ui";
+function entryInterval(a: Attempt) {
+  return (
+    a.events.find((frame) => frame.state.initialRisk > 0)?.interval ??
+    a.entryInterval
+  );
+}
 export function Stats({
   replay,
   notify,
@@ -52,7 +58,7 @@ export function Stats({
         group === "Style"
           ? a.manifest.scenario.style
           : group === "Entry timeframe"
-            ? a.entryInterval
+            ? entryInterval(a)
             : group === "Direction"
               ? s.side === 1
                 ? "Long"
@@ -199,7 +205,7 @@ export function Stats({
               <span>
                 {a.mode}{" "}
                 <small>
-                  {a.manifest.scenario.style} · {a.entryInterval}
+                  {a.manifest.scenario.style} · {entryInterval(a)}
                 </small>
               </span>
               <span>

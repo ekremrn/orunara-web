@@ -161,3 +161,30 @@ test("an entry minute can revisit only the first target after its favorable extr
   assert.equal(result.remaining, 0.5);
   assert.equal(result.notes.length, 1);
 });
+
+test("a partial fill keeps the remaining target number through a manual close", () => {
+  let s = place(base(), setup());
+  s = bar(s, 100, 102.5, 99.5, 102);
+  assert.equal(s.fills.at(-1)?.targetId, 1);
+  assert.equal(s.targets[0].id, 2);
+  assert.equal(close(s, 0.5).targets[0].id, 2);
+  const legacy = {
+    ...s,
+    targets: s.targets.map(({ price, qty }) => ({ price, qty })),
+  };
+  assert.equal(close(legacy, 0.5).targets[0].id, 2);
+});
+
+test("cancel the last TP and keep the position open through its former target", () => {
+  const start = place(base(),setup());
+  const s = setTargets(start,[]);
+  const rise = bar(s,100,105,99,104);
+  assert.equal(rise.remaining,1);
+  assert.equal(rise.stop,start.stop);
+  assert.equal(rise.fills.length,1);
+  const partial = close(rise,.5);
+  assert.deepEqual(partial.targets,[]);
+  const restored = setTargets(partial,[{id:1,price:106,share:100}]);
+  assert.equal(restored.targets[0].qty,.5);
+  assert.equal(bar(s,100,101,97,99).fills.at(-1)?.kind,"stop");
+});
