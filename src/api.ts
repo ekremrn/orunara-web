@@ -35,6 +35,7 @@ export type Filters = {
   regime: string;
 };
 const base = (import.meta.env?.VITE_API_BASE || "/api").replace(/\/$/, "");
+class MissingScenarioError extends Error {}
 async function request(path: string, options?: RequestInit) {
   let r: Response;
   try {
@@ -46,6 +47,8 @@ async function request(path: string, options?: RequestInit) {
   }
   if (!r.ok) {
     const problem = await r.json().catch(() => ({}));
+    if (r.status === 404 && problem.code === "not_ready")
+      throw new MissingScenarioError(problem.message);
     throw Error(problem.message || "The data service is unavailable.");
   }
   return r;
@@ -54,6 +57,15 @@ export const manifest = async (id: string): Promise<Manifest> =>
   (await request("/scenarios/" + id + "/manifest")).json();
 export const source = async (id: string): Promise<Source> =>
   (await request("/scenarios/" + id + "/source")).json();
+export async function previousSource(id: string, saved?: Source) {
+  if (saved) return saved;
+  try {
+    return await source(id);
+  } catch (error) {
+    if (error instanceof MissingScenarioError) return undefined;
+    throw error;
+  }
+}
 export async function select(seen: Set<string>, filters?: Filters) {
   const query = new URLSearchParams({ market: "crypto-spot" });
   for (const [key, value] of Object.entries(filters || {}))

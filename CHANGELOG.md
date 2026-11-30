@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Allow starting a new session when the previous scenario has been removed from the catalog.
+
 - Pause at each take-profit fill on the main chart. Show the share of the original position closed at that target and the share still open before advancing to the next fill.
 
 - Animate large steps on the main chart and pause the active candle at the executed TP or SL before opening the trade card.

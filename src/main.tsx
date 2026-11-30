@@ -16,7 +16,7 @@ import {
   Clock3,
   X,
 } from "lucide-react";
-import { select, candles, manifest, source, type Filters } from "./api";
+import { select, candles, manifest, previousSource, type Filters } from "./api";
 import { initial, settle, durations } from "./engine";
 import { active, last, save, seen, type Attempt } from "./records";
 import { Workspace } from "./Workspace";
@@ -71,7 +71,7 @@ function App() {
       if (!p.bars.length) throw Error("Verified chart context is unavailable.");
       if (old) {
         const fr = last(old),
-          src = await source(old.manifest.scenario.id);
+          src = await previousSource(old.manifest.scenario.id, old.source);
         await save({
           ...old,
           status: fr.state.initialRisk ? "trade" : "abandoned",

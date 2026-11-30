@@ -39,6 +39,9 @@ test("Play Random keeps the active session until the player confirms a replaceme
 
   await button(page, "Desk").click();
   await button(page, "Play Random").click();
+  await page.route("**/api/scenarios/*/source", route => route.fulfill({
+    status: 404, json: {code: "not_ready", message: "Scenario unavailable or awaiting verification"},
+  }));
   await button(page, "End and continue").click();
   await expect(page.locator(".clock")).toBeVisible();
   const attempts = await page.evaluate(async () => (await import("/src/records.ts")).all());
