@@ -8,18 +8,35 @@ test("send seen episodes and practice filters in one selection request", async (
     globalThis.fetch = async (input, options) => {
       calls++;
       const url = new URL(String(input), "http://fixture");
+      assert.equal(url.searchParams.get("include"), "manifest");
       assert.equal(url.pathname, "/api/scenarios/select");
       assert.equal(url.searchParams.get("style"), "scalp");
       assert.equal(url.searchParams.has("interval"), false);
       assert.equal(options?.method, "POST");
       assert.deepEqual(JSON.parse(String(options.body)), ["old"]);
-      return calls === 1 ? Response.json({ episode: "new" }) :
+      return calls === 1 ? Response.json({ scenario: {episode: "new"} }) :
         Response.json({ message: "You've completed all currently available scenarios" }, {status: 404});
     };
     const pick = () => select(new Set(["old"]), { style: "scalp", interval: "5m", volatility: "", regime: "" });
-    assert.equal((await pick()).episode, "new");
+    assert.equal((await pick()).scenario.episode, "new");
     await assert.rejects(pick(), /completed all/);
     assert.equal(calls, 2);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("an older selection endpoint falls back to the standalone manifest", async () => {
+  const original = globalThis.fetch;
+  const paths: string[] = [];
+  try {
+    globalThis.fetch = async input => {
+      const path = new URL(String(input), "http://fixture").pathname;
+      paths.push(path);
+      return Response.json(paths.length === 1 ? {id: "old"} : {scenario: {id: "old"}, verifiedEnd: 120});
+    };
+    assert.equal((await select(new Set())).verifiedEnd, 120);
+    assert.deepEqual(paths, ["/api/scenarios/select", "/api/scenarios/old/manifest"]);
   } finally {
     globalThis.fetch = original;
   }

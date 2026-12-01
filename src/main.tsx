@@ -59,8 +59,10 @@ function App() {
     setBusy(true);
     notify("");
     try {
-      const id = prior?.manifest.scenario.id ?? (await select(new Set(), mode === "Practice" ? filters : undefined)).id;
-      const man = await manifest(id), s = man.scenario,
+      const man = prior
+        ? await manifest(prior.manifest.scenario.id)
+        : await select(new Set(), mode === "Practice" ? filters : undefined);
+      const s = man.scenario,
         iv = prior?.entryInterval ?? (mode === "Practice" ? filters.interval : s.interval),
         p = await candles(s.id, "history", s.anchor, iv);
       if (!p.bars.length) throw Error("Verified chart context is unavailable.");

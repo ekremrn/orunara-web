@@ -126,6 +126,7 @@ export function Workspace({
   const lock = useRef(false),
     alive = useRef(true),
     cache = useRef(new Map<string, Page>()),
+    firstMinutes = useRef<Promise<Page> | null>(null),
     prefetch = useRef<Page | null>(null),
     olderEnd = useRef("");
   const a = attempt,
@@ -194,6 +195,14 @@ export function Workspace({
   }
   useEffect(() => {
     alive.current = true;
+    if (!replay && a.status === "active" && !a.minutes.length && st.time < a.manifest.verifiedEnd) {
+      const loading = candles(sc.id, "minutes", st.time, f.interval, undefined, 1024);
+      firstMinutes.current = loading;
+      // A step shares an in-flight read. If warming fails, the regular step can retry.
+      void loading.catch(() => {
+        if (firstMinutes.current === loading) firstMinutes.current = null;
+      });
+    }
     prefs()
       .then(setOptions)
       .catch((e) => notify(e.message));
@@ -214,9 +223,9 @@ export function Workspace({
   }, [f.state.time, f.context, f.baseAt, f.interval, a.minutes]);
   useEffect(() => {
     if (!preview) return;
-    const timer = window.setTimeout(() => setStepFrames(frames => frames.slice(1)), preview.holdMs);
+    const timer = window.setTimeout(() => setStepFrames(frames => frames.slice(1)), preview.holdMs / Number(speed));
     return () => window.clearTimeout(timer);
-  }, [preview]);
+  }, [preview, speed]);
   function remember(p: Page) {
     cache.current.set(p.key, p);
     if (cache.current.size > 12)
@@ -283,7 +292,7 @@ export function Workspace({
       events: [...old.events, { ...frame, state, action: reason }],
     } as Attempt;
   }
-  async function step(n: number) {
+  async function step(n: number, playback = false) {
     await perform(async () => {
       let old = ref.current,
         frame = last(old),
@@ -310,14 +319,18 @@ export function Workspace({
       const startFrame = frame;
       const motion = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       const longStep = n * durations[frame.interval] >= durations["4h"];
-      const capture = (motion && longStep) || live || s.status === "pending";
+      const capture = playback && ((motion && longStep) || live || s.status === "pending");
       const elapsed: Bar[] = [];
+      const warming = firstMinutes.current;
+      firstMinutes.current = null;
+      if (warming) prefetch.current = await warming;
       const lastKey = keys.at(-1);
       if (!prefetch.current && lastKey)
         prefetch.current = cache.current.get(lastKey) || (await chunk(lastKey));
+      let reachedExit = false;
       while (s.time < until) {
         let page = prefetch.current;
-        if (!page || s.time < page.bars[0].t || s.time >= page.next) {
+        if (!page || !page.bars.length || s.time < page.bars[0].t || s.time >= page.next) {
           page = await candles(
             sc.id,
             "minutes",
@@ -352,13 +365,15 @@ export function Workspace({
                     : "Order filled",
             });
           }
-          if (s.status === "closed") break;
+          reachedExit = s.status === "closed" || (!playback && s.fills.length > before.fills.length &&
+            s.fills.slice(before.fills.length).some(fill => fill.kind === "target" || fill.kind === "stop"));
+          if (reachedExit) break;
         }
         if (capture) {
           const consumed = (s.time - page.bars[0].t) / 60;
           elapsed.push(...page.bars.slice(start, consumed));
         }
-        if (s.status === "closed") break;
+        if (reachedExit) break;
         if (s.time < until)
           await new Promise((resolve) => setTimeout(resolve, 0));
       }
@@ -444,7 +459,7 @@ export function Workspace({
           if (index < a.events.length - 1) setIndex(index + 1);
           else pause();
         } else if (finished) void watchStep();
-        else void step(1);
+        else void step(1, true);
       },
       1000 / Number(speed),
     );

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Warm the first minute page as the chart opens, share the initial manifest request, and reserve animated steps for playback. Manual steps stop at the first exit minute.
+
 - Redesign workspace and history, allow immediate entry corrections and repeated studies, and continue chart playback after closing fills.
 
 - Respect API retry intervals and preserve active sessions during overload.

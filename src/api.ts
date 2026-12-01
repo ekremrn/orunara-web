@@ -86,7 +86,7 @@ export async function previousSource(id: string, saved?: Source) {
   }
 }
 export async function select(seen: Set<string>, filters?: Filters) {
-  const query = new URLSearchParams({ market: "crypto-spot" });
+  const query = new URLSearchParams({ market: "crypto-spot", include: "manifest" });
   for (const [key, value] of Object.entries(filters || {}))
     if (value && key !== "interval") query.set(key, value);
   const response = await request("/scenarios/select?" + query, {
@@ -94,7 +94,8 @@ export async function select(seen: Set<string>, filters?: Filters) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify([...seen]),
   });
-  return (await response.json()) as Scenario;
+  const selected: Manifest | Scenario = await response.json();
+  return "scenario" in selected ? selected : manifest(selected.id);
 }
 export const decodeWire = (bytes: Uint8Array) =>
   fromBinary(CandlePageSchema, bytes);
