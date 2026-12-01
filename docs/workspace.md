@@ -2,6 +2,8 @@
 
 Open chart selects a random scenario. Choose conditions filters the selection. Either path can revisit a chart. Starting a new study preserves earlier studies in History. Refresh restores the current study in the same tab.
 
+A first visit shows a dismissible welcome banner that states the desk works on real historical charts. An opening session for a browser without completed trades shows a three-step coach card (read, trade, step) that dismisses with Got it and stays dismissed across reloads. While no position is open in that session the desk hides indicators, drawing tools, the +5 control and planned-order editing; opening a position or opening later sessions reveals the full workspace. Sessions label completed attempts, and 1R is the risk planned for a trade.
+
 Quick Long and Short entries can be reversed at the original price or undone until the first execution minute advances. Replacing the entry discards its fill and fee. Play advances at the selected speed. A closing target or stop pauses the chart. Continue watching advances a separate display cursor through remaining verified minutes without modifying the completed trade, statistics or replay. Session summary opens the downloadable trade card.
 
 The decision time is the UTC close boundary of the latest completed minute. Each bar covers its open time up to, but excluding, the next boundary. Weeks start Monday at midnight UTC. The status clock, crosshair and time ticks show only weekday and UTC time during an attempt. One price multiplier, 100 divided by the anchor close, applies to every chart interval, drawn price, precision control and fill display.

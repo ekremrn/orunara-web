@@ -61,6 +61,8 @@ type Props = {
   openReplay: (playTrade?: boolean) => void;
   playTrade?: boolean;
   notify: (s: string) => void;
+  /** First-time visitor who has never completed a trade in this browser. */
+  novice?: boolean;
 };
 function timeSpan(seconds: number, compact = false) {
   let minutes = Math.max(0, Math.floor(seconds / 60));
@@ -98,6 +100,7 @@ export function Workspace({
   openReplay,
   playTrade = false,
   notify,
+  novice = false,
 }: Props) {
   const ref = useRef(attempt);
   ref.current = attempt;
@@ -123,6 +126,10 @@ export function Workspace({
     [resultDismissed, setResultDismissed] = useState(replay);
   const [drawTools, setDrawTools] = useState(false);
   const [observation, setObservation] = useState<{bars: Bar[]; cursor: number; price: number}>();
+  const guided = novice && !replay && attempt.status === "active";
+  const [coach, setCoach] = useState(() =>
+    guided && !localStorage.getItem("orunara.coach"),
+  );
   const lock = useRef(false),
     alive = useRef(true),
     cache = useRef(new Map<string, Page>()),
@@ -746,9 +753,16 @@ export function Workspace({
   }
   const canChooseSide = !readonly && !draft && st.status !== "pending" &&
     panel !== "setup" && (!live || quickEntry > 0);
+  // A first-time visitor only sees the chart, the quick order and the step
+  // control until a position opens; planning and charting tools follow later.
+  const simple = guided && !live && !draft && st.status !== "pending" && !preview;
+  const dismissCoach = () => {
+    localStorage.setItem("orunara.coach", "1");
+    setCoach(false);
+  };
   const entryControls = canChooseSide && (
     <div className="quick-order">
-      <small>SL 1% · TP 2R</small>
+      <small title="Stop 1% below or above entry · Target 2× your risk">SL 1% · TP 2R</small>
       {[1, -1].map(side => (
         <Btn key={side}
           className={side === 1 ? "buy" : "sell"}
@@ -795,6 +809,19 @@ export function Workspace({
           {utc(observation?.cursor ?? st.time)}
         </div>
       </header>
+      {simple && coach && (
+        <aside className="coach" role="note" aria-label="How a session works">
+          <h2>How a session works</h2>
+          <ol>
+            <li><strong>Read the chart.</strong> This market already happened — the outcome is fixed, you're seeing it frozen.</li>
+            <li><strong>Open a trade.</strong> Long or Short places a 1% stop and a 2R target for you.</li>
+            <li><strong>Step forward.</strong> Advance bar by bar and watch what really happened.</li>
+          </ol>
+          <div className="row">
+            <Btn primary onClick={dismissCoach}>Got it</Btn>
+          </div>
+        </aside>
+      )}
       <section className="terminal">
         <div className="chartbar">
           <div className="intervals" aria-label="Chart interval">
@@ -809,19 +836,21 @@ export function Workspace({
               </button>
             ))}
           </div>
-          <Btn
-            aria-label="Indicator settings"
-            onClick={() => {
-              pause();
-              setPanel(panel === "indicators" ? null : "indicators");
-            }}
-          >
-            <SlidersHorizontal size={16} />
-            <span className="wide">Indicators</span>
-          </Btn>
+          {!simple && (
+            <Btn
+              aria-label="Indicator settings"
+              onClick={() => {
+                pause();
+                setPanel(panel === "indicators" ? null : "indicators");
+              }}
+            >
+              <SlidersHorizontal size={16} />
+              <span className="wide">Indicators</span>
+            </Btn>
+          )}
         </div>
         <div className="chartrow">
-          <button className="draw-toggle" aria-expanded={drawTools} onClick={() => setDrawTools(!drawTools)}>Draw</button>
+          {!simple && <button className="draw-toggle" aria-expanded={drawTools} onClick={() => setDrawTools(!drawTools)}>Draw</button>}
           <aside className={"rail" + (drawTools ? " expanded" : "")} aria-label="Drawing tools">
             {(
               [
@@ -1175,15 +1204,17 @@ export function Workspace({
                 <StepForward size={16} />
                 Step 1 bar <small className="step-span">{stepSpan(1)}</small>
               </Btn>
-              <Btn
-                disabled={busy || !!draft || panel === "setup"}
-                aria-label="+5"
-                aria-description={"Advance up to " + stepSpan(5)}
-                onClick={() => step(5)}
-              >
-                <ChevronsRight size={16} />
-                +5 <small className="step-span">{stepSpan(5)}</small>
-              </Btn>
+              {!simple && (
+                <Btn
+                  disabled={busy || !!draft || panel === "setup"}
+                  aria-label="+5"
+                  aria-description={"Advance up to " + stepSpan(5)}
+                  onClick={() => step(5)}
+                >
+                  <ChevronsRight size={16} />
+                  +5 <small className="step-span">{stepSpan(5)}</small>
+                </Btn>
+              )}
               <span className="spacer" />
               <div className="inline-entry">{entryControls}</div>
               {live && <small className="position-strip">{st.side === 1 ? "Long" : "Short"} · {signed(realized(st) + floating(st))}</small>}
@@ -1192,7 +1223,7 @@ export function Workspace({
                   Add TP {nextId}
                 </Btn>
               )}
-              {!live && (
+              {!live && !simple && (
                 <Btn onClick={startSetup} disabled={busy}>
                   {draft
                     ? "Edit draft"

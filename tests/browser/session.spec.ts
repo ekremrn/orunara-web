@@ -9,6 +9,11 @@ test.beforeEach(async ({ page }) => {
     url.searchParams.set("origin", "synthetic");
     await route.continue({ url: url.toString() });
   });
+  // These scenarios need the full desk; onboarding checks live in onboarding.spec.ts.
+  await page.addInitScript(() => {
+    localStorage.setItem("orunara.intro", "1");
+    localStorage.setItem("orunara.coach", "1");
+  });
 });
 const button = (p: Page, name: string) =>
   p.getByRole("button", { name, exact: true });

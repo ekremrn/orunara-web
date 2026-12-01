@@ -906,6 +906,14 @@ select,
 
 .home {max-width: 1100px;}
 .study-intro {border: 0; border-bottom:1px solid var(--line); border-radius:0; background:transparent; padding:32px 0;}
+.intro-banner {border:1px solid var(--line); border-radius:var(--radius-2); background:var(--surface); padding:14px 16px; margin:24px 0 0; display:flex; gap:16px; align-items:center; justify-content:space-between; flex-wrap:wrap;}
+.intro-banner p {margin:0; color:var(--sub); max-width:62ch; font-size:14px; line-height:1.5;}
+.intro-banner strong {color:#e7ebea; font-weight:500;}
+.coach {border:1px solid var(--line); border-radius:var(--radius-2); background:var(--surface); padding:14px 16px; margin:16px 0 0;}
+.coach h2 {font-size:12px; letter-spacing:.08em; text-transform:uppercase; color:var(--brass); margin:0 0 8px; font-weight:600;}
+.coach ol {margin:0; padding-left:20px; color:var(--sub); display:grid; gap:4px; font-size:14px; line-height:1.5;}
+.coach ol strong {color:#e7ebea; font-weight:500;}
+.coach .row {display:flex; justify-content:flex-end; margin-top:10px;}
 .study-intro h1 {font-size:clamp(2rem,5vw,4rem);letter-spacing:-.045em;margin:0;}
 .study-intro .row {display:flex;gap:8px;flex-wrap:wrap;margin-top:20px;}
 .recent-studies {margin:32px 0;}

@@ -1,4 +1,11 @@
 import { test, expect } from "@playwright/test";
+test.beforeEach(async ({ page }) => {
+  // The full desk is required; onboarding checks live in onboarding.spec.ts.
+  await page.addInitScript(() => {
+    localStorage.setItem("orunara.intro", "1");
+    localStorage.setItem("orunara.coach", "1");
+  });
+});
 test("clamp a weekly Arcade step, open another study, and restore replay on a clean origin", async ({
   page,
   browser,

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Guide first visits with a dismissible welcome banner, a three-step coach card in the opening session and a simplified desk that reveals indicators, drawing tools and planned orders after the first position opens. Rename visible studies to sessions and label R multiples.
+
 - Warm the first minute page as the chart opens, share the initial manifest request, and reserve animated steps for playback. Manual steps stop at the first exit minute.
 
 - Redesign workspace and history, allow immediate entry corrections and repeated studies, and continue chart playback after closing fills.
