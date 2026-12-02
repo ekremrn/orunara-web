@@ -1,6 +1,11 @@
 import { fromBinary } from "@bufbuild/protobuf";
-import { CandlePageSchema } from "./generated/candles_pb";
-import type { Bar } from "./engine";
+import {
+  CandlePageSchema,
+  SessionSchema,
+  type CandlePage,
+  type Session,
+} from "./generated/candles_pb";
+import { durations, type Bar } from "./engine";
 export type Scenario = {
   id: string;
   episode: string;
@@ -26,7 +31,18 @@ export type Source = {
   anchor: number;
   origin: string;
 };
-export type Page = { bars: Bar[]; key: string; next: number };
+export type Page = {
+  bars: Bar[];
+  key: string;
+  /** Resume cursor: the next `from`, or zero when the window is exhausted. */
+  next: number;
+  ranges: { start: number; end: number }[];
+};
+export type SessionData = {
+  manifest: Manifest;
+  history: Page;
+  minutes: Page;
+};
 export type Filters = {
   style: string;
   interval: string;
@@ -43,7 +59,7 @@ export class RetryLaterError extends Error {
 const cooldowns = { select: 0, api: 0, chart: 0 };
 async function request(path: string, options?: RequestInit) {
   const group = path.startsWith("/scenarios/select?") ? "select" : "api";
-  const chart = /\/(history|minutes)\?/.test(path);
+  const chart = /\/(history|minutes|aftermath|session)(\?|$)/.test(path);
   const until = Math.max(cooldowns[group], chart ? cooldowns.chart : 0);
   if (until > Date.now())
     throw new RetryLaterError(Math.ceil((until - Date.now()) / 1000));
@@ -99,13 +115,16 @@ export async function select(seen: Set<string>, filters?: Filters) {
 }
 export const decodeWire = (bytes: Uint8Array) =>
   fromBinary(CandlePageSchema, bytes);
-export function decode(bytes: Uint8Array): Page {
-  const page = decodeWire(bytes);
+function decodePage(page: CandlePage): Page {
   const units = (v: bigint) =>
     Number(v / 100000000n) + Number(v % 100000000n) / 1e8;
   return {
     key: page.fingerprint,
     next: Number(page.nextCursor),
+    ranges: (page.ranges ?? []).map((r) => ({
+      start: Number(r.start),
+      end: Number(r.end),
+    })),
     bars: page.bars.map((b) => ({
       t: Number(b.openUtcSeconds),
       o: units(b.openE8),
@@ -116,20 +135,76 @@ export function decode(bytes: Uint8Array): Page {
     })),
   };
 }
+export const decode = (bytes: Uint8Array) => decodePage(decodeWire(bytes));
+/** A page serves `t` only while a recorded bar opens exactly at or before it. */
+export const covered = (p: Page, t: number) =>
+  p.bars.length > 0 &&
+  t >= p.bars[0].t &&
+  t <= p.bars[p.bars.length - 1].t;
+export async function session(id: string): Promise<SessionData> {
+  const s: Session = fromBinary(
+    SessionSchema,
+    new Uint8Array(
+      await (await request("/scenarios/" + id + "/session")).arrayBuffer(),
+    ),
+  );
+  if (!s.manifest || !s.history || !s.minutes)
+    throw Error("The data service sent an incomplete session.");
+  const m = s.manifest;
+  return {
+    manifest: {
+      scenario: {
+        id: m.id,
+        episode: m.episode,
+        style: m.style,
+        interval: m.interval,
+        volatility: m.volatility,
+        regime: m.regime,
+        origin: m.origin,
+        anchor: Number(m.anchor),
+        end: Number(m.end),
+        priceE8: m.priceE8.toString(),
+        historyStart: Number(m.historyStart),
+      },
+      verifiedEnd: Number(m.verifiedEnd),
+      archiveEnd: m.archiveEnd,
+      market: m.market,
+      rule: m.rule,
+    },
+    history: decodePage(s.history),
+    minutes: decodePage(s.minutes),
+  };
+}
+export async function aftermath(id: string, cursor: number, limit = 1440) {
+  const q = new URLSearchParams({
+    cursor: String(cursor),
+    limit: String(limit),
+  });
+  return decode(
+    new Uint8Array(
+      await (
+        await request("/scenarios/" + id + "/aftermath?" + q)
+      ).arrayBuffer(),
+    ),
+  );
+}
 export async function candles(
   id: string,
   part: "history" | "minutes",
-  cursor: number,
   interval: string,
-  before = cursor,
+  to: number,
+  from?: number,
   limit = 256,
 ) {
   const q = new URLSearchParams({
-    cursor: String(cursor),
-    interval,
-    before: String(before),
+    to: String(to),
     limit: String(limit),
   });
+  if (part === "history") q.set("interval", interval);
+  q.set(
+    "from",
+    String(from ?? to - (limit - 1) * (durations[interval] || 900)),
+  );
   return decode(
     new Uint8Array(
       await (

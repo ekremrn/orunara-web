@@ -1,8 +1,46 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowRight, Download, RotateCcw } from "lucide-react";
 import { last, type Attempt } from "./records";
-import { Btn } from "./ui";
+import { Btn, signed } from "./ui";
 import { tradeDate, tradeCard, tradeSummary } from "./tradeCard";
+import { continuation, positionSwing, type Swing } from "./postmortem";
+import type { Page } from "./api";
+
+function AftermathChart({ page, exit, side }: { page: Page; exit?: number; side: string }) {
+  const closes = page.bars.map((b) => b.c);
+  if (!closes.length) return null;
+  const last = closes[closes.length - 1],
+    drift = exit ? last - exit : closes[0] ? last - closes[0] : 0;
+  const low = Math.min(...closes, exit ?? Infinity),
+    high = Math.max(...closes, exit ?? -Infinity);
+  const y = (p: number) =>
+    116 - ((p - low) / (high - low || 1)) * 104;
+  const when = tradeDate(page.bars[0].t);
+  return (
+    <figure className="aftermath">
+      <figcaption>
+        What really happened after the window · {when.day} onward ·{" "}
+        <b className={drift >= 0 ? "up" : "down"}>
+          {drift >= 0 ? "+" : ""}
+          {((100 * drift) / (exit || 1)).toFixed(2)}% from {side === "Long" ? "exit" : "cover"}
+        </b>
+      </figcaption>
+      <svg viewBox="0 0 600 132" role="img" aria-label="Market continuation after the scenario window">
+        {exit !== undefined && (
+          <line x1="0" x2="600" y1={y(exit)} y2={y(exit)} stroke="#506064" strokeDasharray="3 4" />
+        )}
+        <polyline
+          fill="none"
+          stroke={drift >= 0 ? "#54dca8" : "#f17d89"}
+          strokeWidth="2"
+          points={closes
+            .map((c, i) => (600 * i) / (closes.length - 1 || 1) + "," + y(c))
+            .join(" ")}
+        />
+      </svg>
+    </figure>
+  );
+}
 
 export function ResultDialog({
   attempt,
@@ -19,6 +57,8 @@ export function ResultDialog({
   const [preview, setPreview] = useState("");
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
+  const [swing, setSwing] = useState<Swing>();
+  const [cont, setCont] = useState<Page>();
   const s = tradeSummary(attempt),
     frame = last(attempt);
   const scenario = attempt.manifest.scenario;
@@ -33,6 +73,8 @@ export function ResultDialog({
       url = "";
     setPreview("");
     setFailed(false);
+    setSwing(undefined);
+    setCont(undefined);
     if (attempt.status === "trade" && s.exit) {
       tradeCard(attempt)
         .then((blob) => {
@@ -44,6 +86,12 @@ export function ResultDialog({
         .catch(() => {
           if (active) setFailed(true);
         });
+      positionSwing(attempt, new Map()).then((v) => {
+        if (active) setSwing(v);
+      });
+      continuation(attempt).then((v) => {
+        if (active) setCont(v);
+      });
     }
     return () => {
       active = false;
@@ -93,6 +141,27 @@ export function ResultDialog({
           />
         )}
       </div>
+      {traded && (swing || cont) && (
+        <div className="postmortem">
+          {swing && (
+            <div className="swing">
+              <span>
+                <small>Best move</small> <b>{signed(swing.favorable)}</b>
+              </span>
+              <span>
+                <small>Worst pullback</small>{" "}
+                <b>{swing.adverse ? signed(-swing.adverse) : "—"}</b>
+              </span>
+              <span>
+                <small>Result</small> <b>{s.risk}</b>
+              </span>
+            </div>
+          )}
+          {cont && (
+            <AftermathChart page={cont} exit={s.exit?.price} side={s.side} />
+          )}
+        </div>
+      )}
       <div className="result-actions">
         {preview && (
           <a

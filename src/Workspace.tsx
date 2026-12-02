@@ -20,7 +20,7 @@ import {
 import { chartStep, type ChartStepFrame } from "./chartStep";
 import { ResultDialog } from "./ResultDialog";
 import { Chart, type Level } from "./Chart";
-import { candles, manifest, source, type Page } from "./api";
+import { candles, covered, manifest, source, type Page } from "./api";
 import {
   cancel,
   close,
@@ -203,7 +203,7 @@ export function Workspace({
   useEffect(() => {
     alive.current = true;
     if (!replay && a.status === "active" && !a.minutes.length && st.time < a.manifest.verifiedEnd) {
-      const loading = candles(sc.id, "minutes", st.time, f.interval, undefined, 1024);
+      const loading = candles(sc.id, "minutes", f.interval, a.manifest.verifiedEnd, st.time, 1024);
       firstMinutes.current = loading;
       // A step shares an in-flight read. If warming fails, the regular step can retry.
       void loading.catch(() => {
@@ -337,13 +337,13 @@ export function Workspace({
       let reachedExit = false;
       while (s.time < until) {
         let page = prefetch.current;
-        if (!page || !page.bars.length || s.time < page.bars[0].t || s.time >= page.next) {
+        if (!page || !covered(page, s.time)) {
           page = await candles(
             sc.id,
             "minutes",
-            s.time,
             frame.interval,
-            undefined,
+            old.manifest.verifiedEnd,
+            s.time,
             1024,
           );
           if (!page.bars.length) throw Error("Missing execution minutes.");
@@ -442,8 +442,8 @@ export function Workspace({
       let price = observation?.price ?? f.state.price;
       while (cursor < until) {
         let page = prefetch.current;
-        if (!page || !page.bars.length || cursor < page.bars[0].t || cursor >= page.next) {
-          page = await candles(sc.id, "minutes", cursor, f.interval, undefined, 1024);
+        if (!page || !covered(page, cursor)) {
+          page = await candles(sc.id, "minutes", f.interval, a.manifest.verifiedEnd, cursor, 1024);
           prefetch.current = page;
         }
         const minutes = page.bars.filter(b => b.t >= cursor && b.t < until);
@@ -477,7 +477,7 @@ export function Workspace({
     await perform(async () => {
       const old = ref.current,
         frame = last(old),
-        p = await candles(sc.id, "history", frame.state.time, iv);
+        p = await candles(sc.id, "history", iv, frame.state.time);
       olderEnd.current = "";
       await commit(
         {
@@ -507,9 +507,9 @@ export function Workspace({
       const p = await candles(
         sc.id,
         "history",
-        f.baseAt,
         f.interval,
         before,
+        before - 255 * durations[f.interval],
         256,
       );
       if (!p.bars.length) return;

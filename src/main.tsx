@@ -13,7 +13,7 @@ import {
   Monitor,
   X,
 } from "lucide-react";
-import { select, candles, manifest, type Filters } from "./api";
+import { select, candles, manifest, session, type Filters } from "./api";
 import { initial, realized, durations } from "./engine";
 import { all, last, save, type Attempt } from "./records";
 import { Workspace } from "./Workspace";
@@ -78,7 +78,10 @@ function App() {
         : await select(new Set(), mode === "Practice" ? filters : undefined);
       const s = man.scenario,
         iv = prior?.entryInterval ?? (mode === "Practice" ? filters.interval : s.interval),
-        p = await candles(s.id, "history", s.anchor, iv);
+        sess = await session(s.id),
+        p = iv === s.interval
+          ? sess.history
+          : await candles(s.id, "history", iv, s.anchor, s.anchor - 255 * durations[iv], 256);
       if (!p.bars.length) throw Error("Verified chart context is unavailable.");
       const attemptId = Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) =>
         n.toString(16).padStart(8, "0"),
