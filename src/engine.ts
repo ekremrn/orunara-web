@@ -286,6 +286,9 @@ function leg(s: State, from: number, to: number) {
   }
 }
 export function minute(prev: State, b: Bar): State {
+  return simulateMinute(prev, b);
+}
+export function simulateMinute(prev: State, b: Bar, observeLivePrice?: (price: number) => void): State {
   if (
     b.t !== prev.time ||
     !Number.isSafeInteger(b.t) ||
@@ -301,6 +304,7 @@ export function minute(prev: State, b: Bar): State {
   if (!live(base) && base.status !== "pending") return base;
   const started = copy(base);
   opening(started, b.o);
+  if (live(base) || live(started)) observeLivePrice?.(b.o);
   if (!live(started) && started.status !== "pending") return started;
   const paths = [
     [b.h, b.l, b.c],
@@ -322,21 +326,28 @@ export function minute(prev: State, b: Bar): State {
       }
     }
   }
-  const results = paths.map((path) => {
+  function follow(path: number[], observe?: (price: number) => void) {
     const s = copy(started);
     let from = b.o;
     for (const to of path) {
+      const count = s.fills.length;
       leg(s, from, to);
+      if (observe) {
+        for (let i = count; i < s.fills.length; i++) observe(s.fills[i].price);
+        if (live(s)) observe(to);
+      }
       from = to;
     }
     return s;
-  });
+  }
+  const results = paths.map(path => follow(path));
   const score = (s: State) => realized(s) + floating(s);
   // Prefer the direct protective stop on ties, including in a gap-free mirror.
-  results.sort(
-    (a, b) => score(a) - score(b) || a.fills.length - b.fills.length,
-  );
-  const worst = results[0];
+  const worst = results.reduce((a, b) => {
+    const order = score(a) - score(b) || a.fills.length - b.fills.length;
+    return order <= 0 ? a : b;
+  });
+  if (observeLivePrice) follow(paths[results.indexOf(worst)], observeLivePrice);
   if (
     results.some((s) => JSON.stringify(s.fills) !== JSON.stringify(worst.fills))
   )

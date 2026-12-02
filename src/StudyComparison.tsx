@@ -43,7 +43,7 @@ export function StudyComparison({previous, current}: {previous: Attempt; current
     </svg>}
     {error && <p role="alert">{error}</p>}
     <p>Previous · {utc(first.time)} · {signed(realized(last(previous).state))}</p>
-    <p>This study · {utc(next.time)} · {signed(realized(last(current).state))}</p>
+    <p>This session · {utc(next.time)} · {signed(realized(last(current).state))}</p>
     <strong>{delta === 0 ? "Same entry time" : Math.abs(delta) + " minutes " + (delta < 0 ? "earlier" : "later")}</strong>
   </section>;
 }

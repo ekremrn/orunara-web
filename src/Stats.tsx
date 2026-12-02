@@ -151,7 +151,7 @@ export function Stats({
         </div>
         {m.n ? (
           <>
-            <small>Cumulative net R · {m.n} closed trades</small>
+            <small>Cumulative net R · {m.n} closed trades. 1R is the risk you planned for a trade.</small>
             <svg
               className="curve"
               viewBox="0 0 600 90"

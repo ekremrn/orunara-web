@@ -142,3 +142,29 @@ test("quota failure leaves the old cursor and revision committed", async () => {
   assert.equal(last((await active())!).state.time, 60);
   await clearData();
 });
+
+test("terminal execution pages survive replay and position excursions use frozen risk and fill boundaries", async () => {
+  const { evidence } = await import("../src/data");
+  const { positionSwing } = await import("../src/postmortem");
+  const { place, minute, moveStop } = await import("../src/engine");
+  const a = attempt("excursion");
+  const first = last(a);
+  const entry = place(first.state, { market: true, entry: 100, stop: 98, targets: [{ price: 106, share: 100 }] });
+  const minuteBars = [
+    { t: 60, o: 100, h: 102, l: 99, c: 101, v: 1 },
+    { t: 120, o: 101, h: 104, l: 95, c: 103, v: 1 },
+  ];
+  const moved = moveStop(minute(entry, minuteBars[0]), 100);
+  const closed = minute(moved, minuteBars[1]);
+  a.minutes = ["terminal"];
+  const pages = new Map([["terminal", { key: "terminal", next: 0, ranges: [], bars: minuteBars }]]);
+  for (const state of [entry, moved, closed]) a.events.push({ ...first, state, context: [], interval: "1h" });
+  const chart = await evidence(a, last(a), pages);
+  assert.equal(chart.at(-1)?.c, 103);
+  // The chosen path may visit the high before the stop, but never reaches 95 while live.
+  const swing = await positionSwing(a, pages);
+  assert.equal(swing?.adverse, 0.5);
+  assert.equal(swing?.favorable, 2);
+  last(a).interval = "1m";
+  assert.deepEqual(await positionSwing(a, pages), swing);
+});

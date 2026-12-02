@@ -13,7 +13,7 @@ import {
   Monitor,
   X,
 } from "lucide-react";
-import { select, candles, manifest, type Filters } from "./api";
+import { select, candles, session, type Filters } from "./api";
 import { initial, realized, durations } from "./engine";
 import { all, last, save, type Attempt } from "./records";
 import { Workspace } from "./Workspace";
@@ -35,10 +35,24 @@ function App() {
     [sheet, setSheet] = useState(false),
     [filters, setFilters] = useState(initialFilters),
     [busy, setBusy] = useState(false),
-    [message, notify] = useState("");
+    [message, notify] = useState(""),
+    [intro, setIntro] = useState(() => !localStorage.getItem("orunara.intro")),
+    [novice, setNovice] = useState(true);
+  const markIntro = () => {
+    localStorage.setItem("orunara.intro", "1");
+    setIntro(false);
+  };
   const refresh = () =>
-    all().then(rows => setRecent(rows.sort((a,b) => b.created - a.created)))
-      .catch(e => notify(e.message));
+    all().then(rows => {
+      setRecent(rows.sort((a,b) => b.created - a.created));
+      setNovice(
+        // An open session keeps its guided experience; reloads included.
+        !sessionStorage.getItem("workspaceAttempt") &&
+          !localStorage.getItem("orunara.intro") &&
+          !rows.some(a => a.status === "trade"),
+      );
+    })
+    .catch(e => notify(e.message));
   useEffect(() => {
     refresh();
     const id = sessionStorage.getItem("workspaceAttempt");
@@ -59,12 +73,12 @@ function App() {
     setBusy(true);
     notify("");
     try {
-      const man = prior
-        ? await manifest(prior.manifest.scenario.id)
-        : await select(new Set(), mode === "Practice" ? filters : undefined);
-      const s = man.scenario,
-        iv = prior?.entryInterval ?? (mode === "Practice" ? filters.interval : s.interval),
-        p = await candles(s.id, "history", s.anchor, iv);
+      const id = prior?.manifest.scenario.id ??
+        (await select(new Set(), mode === "Practice" ? filters : undefined)).scenario.id;
+      const sess = await session(id);
+      const man = sess.manifest, s = man.scenario;
+      const iv = prior?.entryInterval ?? (mode === "Practice" ? filters.interval : s.interval);
+      const p = iv === s.interval ? sess.history : await candles(s.id, "history", iv, s.anchor);
       if (!p.bars.length) throw Error("Verified chart context is unavailable.");
       const attemptId = Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) =>
         n.toString(16).padStart(8, "0"),
@@ -79,7 +93,7 @@ function App() {
           mode,
           entryInterval: iv,
           status: "active",
-          minutes: [],
+          minutes: sess.minutes.bars.length ? [sess.minutes.key] : [],
           events: [
             {
               state: initial(s.anchor, Number(s.priceE8) / 1e8),
@@ -91,10 +105,11 @@ function App() {
             },
           ],
         },
-        [p],
+        [p, sess.minutes],
       );
       open(a);
       setSheet(false);
+      markIntro();
     } catch (e) {
       notify(e instanceof Error ? e.message : "Network request failed.");
     } finally {
@@ -156,6 +171,17 @@ function App() {
       )}
       {page === "home" ? (
         <main className="home">
+          {intro && (
+            <div className="intro-banner" role="note">
+              <p>
+                <strong>A practice desk on real history.</strong> You're seeing
+                a real market frozen just before the move. Read the chart, place
+                your trade, then step forward to watch how it really unfolded.
+                Nothing leaves your device.
+              </p>
+              <Btn onClick={markIntro}>Got it</Btn>
+            </div>
+          )}
           <div className="chooser study-intro">
             <div className="choicebody">
               <h1>Chart workspace</h1>
@@ -225,7 +251,7 @@ function App() {
             </div>
           )}
           {recent.length > 0 && <section className="recent-studies">
-            <h2>Recent studies</h2>
+            <h2>Recent sessions</h2>
             {recent.slice(0,5).map(row => {
               const state = last(row).state;
               return <button key={row.id} className="historyrow" onClick={() => replay(row)}>
@@ -254,6 +280,7 @@ function App() {
             playTrade={page === "replay" && playTrade}
             openReplay={(play) => replay(attempt, play)}
             notify={notify}
+            novice={novice}
           />
         )
       )}

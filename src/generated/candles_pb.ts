@@ -10,7 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file candles.proto.
  */
 export const file_candles: GenFile = /*@__PURE__*/
-  fileDesc("Cg1jYW5kbGVzLnByb3RvEgpvcnVuYXJhLnYxInkKBkNhbmRsZRIYChBvcGVuX3V0Y19zZWNvbmRzGAEgASgDEg8KB29wZW5fZTgYAiABKAMSDwoHaGlnaF9lOBgDIAEoAxIOCgZsb3dfZTgYBCABKAMSEAoIY2xvc2VfZTgYBSABKAMSEQoJdm9sdW1lX2U4GAYgASgDIlgKCkNhbmRsZVBhZ2USIAoEYmFycxgBIAMoCzISLm9ydW5hcmEudjEuQ2FuZGxlEhMKC25leHRfY3Vyc29yGAIgASgDEhMKC2ZpbmdlcnByaW50GAMgASgJQiRaIm9ydW5hcmEubG9jYWwvc2VydmVyL2ludGVybmFsL3dpcmViBnByb3RvMw");
+  fileDesc("Cg1jYW5kbGVzLnByb3RvEgpvcnVuYXJhLnYxInkKBkNhbmRsZRIYChBvcGVuX3V0Y19zZWNvbmRzGAEgASgDEg8KB29wZW5fZTgYAiABKAMSDwoHaGlnaF9lOBgDIAEoAxIOCgZsb3dfZTgYBCABKAMSEAoIY2xvc2VfZTgYBSABKAMSEQoJdm9sdW1lX2U4GAYgASgDIiMKBVJhbmdlEg0KBXN0YXJ0GAEgASgDEgsKA2VuZBgCIAEoAyJ7CgpDYW5kbGVQYWdlEiAKBGJhcnMYASADKAsyEi5vcnVuYXJhLnYxLkNhbmRsZRITCgtuZXh0X2N1cnNvchgCIAEoAxITCgtmaW5nZXJwcmludBgDIAEoCRIhCgZyYW5nZXMYBCADKAsyES5vcnVuYXJhLnYxLlJhbmdlIosCCghNYW5pZmVzdBIKCgJpZBgBIAEoCRIPCgdlcGlzb2RlGAIgASgJEg0KBXN0eWxlGAMgASgJEhAKCGludGVydmFsGAQgASgJEhIKCnZvbGF0aWxpdHkYBSABKAkSDgoGcmVnaW1lGAYgASgJEg4KBm9yaWdpbhgHIAEoCRIOCgZhbmNob3IYCCABKAMSCwoDZW5kGAkgASgDEhAKCHByaWNlX2U4GAogASgDEhUKDWhpc3Rvcnlfc3RhcnQYCyABKAMSFAoMdmVyaWZpZWRfZW5kGAwgASgDEhMKC2FyY2hpdmVfZW5kGA0gASgIEg4KBm1hcmtldBgOIAEoCRIMCgRydWxlGA8gASgJIoMBCgdTZXNzaW9uEiYKCG1hbmlmZXN0GAEgASgLMhQub3J1bmFyYS52MS5NYW5pZmVzdBInCgdoaXN0b3J5GAIgASgLMhYub3J1bmFyYS52MS5DYW5kbGVQYWdlEicKB21pbnV0ZXMYAyABKAsyFi5vcnVuYXJhLnYxLkNhbmRsZVBhZ2VCJFoib3J1bmFyYS5sb2NhbC9zZXJ2ZXIvaW50ZXJuYWwvd2lyZWIGcHJvdG8z");
 
 /**
  * @generated from message orunara.v1.Candle
@@ -55,6 +55,28 @@ export const CandleSchema: GenMessage<Candle> = /*@__PURE__*/
   messageDesc(file_candles, 0);
 
 /**
+ * @generated from message orunara.v1.Range
+ */
+export type Range = Message<"orunara.v1.Range"> & {
+  /**
+   * @generated from field: int64 start = 1;
+   */
+  start: bigint;
+
+  /**
+   * @generated from field: int64 end = 2;
+   */
+  end: bigint;
+};
+
+/**
+ * Describes the message orunara.v1.Range.
+ * Use `create(RangeSchema)` to create a new message.
+ */
+export const RangeSchema: GenMessage<Range> = /*@__PURE__*/
+  messageDesc(file_candles, 1);
+
+/**
  * @generated from message orunara.v1.CandlePage
  */
 export type CandlePage = Message<"orunara.v1.CandlePage"> & {
@@ -72,6 +94,11 @@ export type CandlePage = Message<"orunara.v1.CandlePage"> & {
    * @generated from field: string fingerprint = 3;
    */
   fingerprint: string;
+
+  /**
+   * @generated from field: repeated orunara.v1.Range ranges = 4;
+   */
+  ranges: Range[];
 };
 
 /**
@@ -79,5 +106,119 @@ export type CandlePage = Message<"orunara.v1.CandlePage"> & {
  * Use `create(CandlePageSchema)` to create a new message.
  */
 export const CandlePageSchema: GenMessage<CandlePage> = /*@__PURE__*/
-  messageDesc(file_candles, 1);
+  messageDesc(file_candles, 2);
+
+/**
+ * @generated from message orunara.v1.Manifest
+ */
+export type Manifest = Message<"orunara.v1.Manifest"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string episode = 2;
+   */
+  episode: string;
+
+  /**
+   * @generated from field: string style = 3;
+   */
+  style: string;
+
+  /**
+   * @generated from field: string interval = 4;
+   */
+  interval: string;
+
+  /**
+   * @generated from field: string volatility = 5;
+   */
+  volatility: string;
+
+  /**
+   * @generated from field: string regime = 6;
+   */
+  regime: string;
+
+  /**
+   * @generated from field: string origin = 7;
+   */
+  origin: string;
+
+  /**
+   * @generated from field: int64 anchor = 8;
+   */
+  anchor: bigint;
+
+  /**
+   * @generated from field: int64 end = 9;
+   */
+  end: bigint;
+
+  /**
+   * @generated from field: int64 price_e8 = 10;
+   */
+  priceE8: bigint;
+
+  /**
+   * @generated from field: int64 history_start = 11;
+   */
+  historyStart: bigint;
+
+  /**
+   * @generated from field: int64 verified_end = 12;
+   */
+  verifiedEnd: bigint;
+
+  /**
+   * @generated from field: bool archive_end = 13;
+   */
+  archiveEnd: boolean;
+
+  /**
+   * @generated from field: string market = 14;
+   */
+  market: string;
+
+  /**
+   * @generated from field: string rule = 15;
+   */
+  rule: string;
+};
+
+/**
+ * Describes the message orunara.v1.Manifest.
+ * Use `create(ManifestSchema)` to create a new message.
+ */
+export const ManifestSchema: GenMessage<Manifest> = /*@__PURE__*/
+  messageDesc(file_candles, 3);
+
+/**
+ * @generated from message orunara.v1.Session
+ */
+export type Session = Message<"orunara.v1.Session"> & {
+  /**
+   * @generated from field: orunara.v1.Manifest manifest = 1;
+   */
+  manifest?: Manifest;
+
+  /**
+   * @generated from field: orunara.v1.CandlePage history = 2;
+   */
+  history?: CandlePage;
+
+  /**
+   * @generated from field: orunara.v1.CandlePage minutes = 3;
+   */
+  minutes?: CandlePage;
+};
+
+/**
+ * Describes the message orunara.v1.Session.
+ * Use `create(SessionSchema)` to create a new message.
+ */
+export const SessionSchema: GenMessage<Session> = /*@__PURE__*/
+  messageDesc(file_candles, 4);
 

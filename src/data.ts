@@ -10,20 +10,25 @@ export async function evidence(
   const history = (await Promise.all(f.context.map(get)))
     .flatMap((p) => p.bars)
     .sort((a, b) => a.t - b.t);
-  const minutes: Bar[] = [];
-  if (f.state.time > f.baseAt)
-    for (const k of a.minutes) {
-      const p = await get(k);
-      if (p.bars[0]?.t >= f.state.time) break;
-      const after = minutes.length
-        ? minutes[minutes.length - 1].t + 60
-        : f.baseAt;
-      if (p.next > after)
-        minutes.push(
-          ...p.bars.filter((b) => b.t >= after && b.t < f.state.time),
-        );
-    }
+  const minutes = await recordedMinutes(a, f.baseAt, f.state.time, memory);
   return appendMinutes(history, minutes, f.interval, f.state.time);
+}
+
+export async function recordedMinutes(a: Attempt, from: number, to: number, memory: Map<string, Page>) {
+  const minutes: Bar[] = [];
+  let cursor = from;
+  for (const key of a.minutes) {
+    if (cursor >= to) break;
+    const page = memory.get(key) || await chunk(key);
+    if (page.bars[0]?.t >= to) break;
+    for (const bar of page.bars) {
+      if (bar.t >= cursor && bar.t < to) {
+        minutes.push(bar);
+        cursor = bar.t + 60;
+      }
+    }
+  }
+  return minutes;
 }
 
 export function appendMinutes(history: Bar[], minutes: Bar[], interval: string, until: number) {

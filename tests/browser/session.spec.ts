@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
-import { create, toBinary } from "@bufbuild/protobuf";
-import { CandlePageSchema } from "../../src/generated/candles_pb";
+import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
+import { CandlePageSchema, SessionSchema, type Manifest, type CandlePage } from "../../src/generated/candles_pb";
 
 test.beforeEach(async ({ page }) => {
   // Exercise the synthetic catalog through the same API on hosts that also contain private archives.
@@ -8,6 +8,11 @@ test.beforeEach(async ({ page }) => {
     const url = new URL(route.request().url());
     url.searchParams.set("origin", "synthetic");
     await route.continue({ url: url.toString() });
+  });
+  // These scenarios need the full desk; onboarding checks live in onboarding.spec.ts.
+  await page.addInitScript(() => {
+    localStorage.setItem("orunara.intro", "1");
+    localStorage.setItem("orunara.coach", "1");
   });
 });
 const button = (p: Page, name: string) =>
@@ -22,6 +27,14 @@ async function snapshot(p: Page) {
   return p.evaluate(async () => {
     const { all } = await import("/src/records.ts");
     return (await all())[0];
+  });
+}
+async function firstMinutePage(page: Page, make: (anchor: number, price: bigint, original: CandlePage, manifest: Manifest) => CandlePage) {
+  await page.route("**/session", async route => {
+    const response = await route.fetch();
+    const session = fromBinary(SessionSchema, await response.body());
+    session.minutes = make(Number(session.manifest!.anchor), session.manifest!.priceE8, session.minutes!, session.manifest!);
+    await route.fulfill({ response, body: Buffer.from(toBinary(SessionSchema, session)) });
   });
 }
 test("correct entry before advancing and preserve independent studies", async ({page}) => {
@@ -223,6 +236,11 @@ test("keyboard Practice setup pauses at a temporary gap and resumes after covera
     }
     await route.fulfill({ response, json: body });
   });
+  await firstMinutePage(page, (_anchor, _price, original, manifest) => {
+    manifest.verifiedEnd = manifest.anchor + 60n;
+    manifest.archiveEnd = false;
+    return create(CandlePageSchema, { ...original, bars: original.bars.slice(0, 1), nextCursor: 0n });
+  });
   const tabTo = async (locator: ReturnType<Page["getByRole"]>) => {
     for (let i = 0; i < 100; i++) {
       if (await locator.evaluate((el) => el === document.activeElement)) return;
@@ -400,6 +418,7 @@ test("trade card download matches the preview and reopens from history", async (
   const dialog=page.getByRole("dialog");
   await expect(dialog).toContainText("Short");
   await expect(dialog).toContainText("-0.10% net");
+  await expect(dialog.getByRole("img", { name: "Market continuation after the scenario window" })).toBeVisible();
   const finished = await snapshot(page);
   const entry = new Date(finished.events.at(-1).state.fills[0].time * 1000);
   await expect(dialog).toContainText(entry.toLocaleDateString("en-GB", {
@@ -436,9 +455,7 @@ for (const outcome of ["stop", "target"] as const) {
   test(`4h step reveals the closing minute of a ${outcome} fill before its card`, async ({page}, info) => {
     const reducedMotion = outcome === "stop" && info.project.name === "tablet";
     await page.emulateMedia({ reducedMotion: reducedMotion ? "reduce" : "no-preference" });
-    await page.route("**/minutes?*", async route => {
-      const {anchor, priceE8} = (await snapshot(page)).manifest.scenario;
-      const base = BigInt(priceE8);
+    await firstMinutePage(page, (anchor, base) => {
       const bars = Array.from({length:32}, (_, i) => ({
         openUtcSeconds: BigInt(anchor + i * 60),
         openE8: base,
@@ -446,10 +463,9 @@ for (const outcome of ["stop", "target"] as const) {
         lowE8: i === 17 && outcome === "stop" ? base * 98n / 100n : base,
         closeE8: base, volumeE8: 1n,
       }));
-      const bytes = toBinary(CandlePageSchema, create(CandlePageSchema, {
+      return create(CandlePageSchema, {
         bars, nextCursor: BigInt(anchor + bars.length * 60), fingerprint: "exit-moment-test",
-      }));
-      return route.fulfill({ contentType: "application/x-protobuf", body: Buffer.from(bytes) });
+      });
     });
     await page.goto("/");
     await button(page, "Open chart").click();
@@ -513,17 +529,14 @@ test("a manual 4h step advances without animation when no exit is hit", async ({
 
 test("TP1 pauses the chart with its share before TP2 and the final trade card", async ({page}, info) => {
   const separateSteps = info.project.name === "phone";
-  await page.route("**/minutes?*", async route => {
-    const {anchor, priceE8} = (await snapshot(page)).manifest.scenario;
-    const base = BigInt(priceE8);
+  await firstMinutePage(page, (anchor, base) => {
     const bars = [0, 1].map(i => ({
       openUtcSeconds: BigInt(anchor + i * 60), openE8: base, lowE8: base, closeE8: base,
       highE8: base * (separateSteps && i === 0 ? 1025n : 1040n) / 1000n, volumeE8: 1n,
     }));
-    const data = toBinary(CandlePageSchema, create(CandlePageSchema, {
+    return create(CandlePageSchema, {
       bars, nextCursor: BigInt(anchor + 120), fingerprint: "split-target-step",
-    }));
-    return route.fulfill({contentType:"application/x-protobuf", body:Buffer.from(data)});
+    });
   });
   await page.goto("/");
   await button(page, "Open chart").click();
@@ -567,6 +580,8 @@ test("TP1 pauses the chart with its share before TP2 and the final trade card", 
 });
 
 test("chart backpressure keeps the open position and retries only after the delay", async ({ page }) => {
+  await firstMinutePage(page, (_anchor, _price, original) =>
+    create(CandlePageSchema, { ...original, bars: original.bars.slice(0, 1) }));
   let requests = 0;
   await page.route("**/minutes?*", async route => {
     requests++;
@@ -578,6 +593,7 @@ test("chart backpressure keeps the open position and retries only after the dela
   });
   await page.goto("/");
   await button(page, "Open chart").click();
+  await button(page, "15m").click();
   await button(page, "Long").click();
   await expect(page.locator(".state")).toHaveText("open");
   const before = await snapshot(page);
@@ -620,36 +636,33 @@ test("opening warms one minute page and a manual step stops at a partial target"
   test.skip(info.project.name !== "desktop");
   let requests = 0;
   let manifestReads = 0;
-  let release!: () => void;
-  const ready = new Promise<void>(resolve => { release = resolve; });
-  page.on("request", req => { if (new URL(req.url()).pathname.endsWith("/manifest")) manifestReads++; });
-  await page.route("**/minutes?*", async route => {
-    requests++;
-    await ready;
-    const {anchor, priceE8} = (await snapshot(page)).manifest.scenario;
-    const price = BigInt(priceE8);
+  let sessionReads = 0;
+  page.on("request", req => {
+    const path = new URL(req.url()).pathname;
+    if (path.endsWith("/manifest")) manifestReads++;
+    if (path.endsWith("/minutes")) requests++;
+  });
+  await firstMinutePage(page, (anchor, price) => {
+    sessionReads++;
     const bars = Array.from({length:240}, (_, i) => ({
       openUtcSeconds: BigInt(anchor + 60*i), openE8: price, closeE8: price,
       lowE8:price, highE8:i === 4 ? price*1025n/1000n : price, volumeE8:1n,
     }));
-    const data = toBinary(CandlePageSchema, create(CandlePageSchema, {
+    return create(CandlePageSchema, {
       bars, nextCursor:BigInt(anchor + bars.length*60), fingerprint:"warm-step",
-    }));
-    await route.fulfill({contentType:"application/x-protobuf", body:Buffer.from(data)});
+    });
   });
   await page.goto("/");
   await button(page,"Open chart").click();
-  await expect.poll(() => requests).toBe(1);
+  await expect.poll(() => sessionReads).toBe(1);
   await button(page,"4h").click();
   await button(page,"Long").click();
   await button(page,"Add TP 2 from TP 1").click();
   await button(page,"Step 1 bar").click();
-  await expect(button(page,"Step 1 bar")).toBeDisabled();
-  release();
   await expect(page.locator(".state")).toHaveText("partial");
   await expect(button(page,"Step 1 bar")).toBeEnabled();
   const study = await snapshot(page);
   expect(study.events.at(-1).state.time).toBe(study.manifest.scenario.anchor + 5*60);
   expect(manifestReads).toBe(0);
-  expect(requests).toBe(1);
+  expect(requests).toBe(0);
 });
