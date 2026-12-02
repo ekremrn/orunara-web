@@ -5,7 +5,7 @@ import {
   type CandlePage,
   type Session,
 } from "./generated/candles_pb";
-import { durations, type Bar } from "./engine";
+import { bucket, durations, type Bar } from "./engine";
 export type Scenario = {
   id: string;
   episode: string;
@@ -203,7 +203,7 @@ export async function candles(
   if (part === "history") q.set("interval", interval);
   q.set(
     "from",
-    String(from ?? to - (limit - 1) * (durations[interval] || 900)),
+    String(Math.max(0, from ?? bucket(to - 1, interval) - (limit - 1) * durations[interval])),
   );
   return decode(
     new Uint8Array(

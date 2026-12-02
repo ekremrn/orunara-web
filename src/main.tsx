@@ -13,7 +13,7 @@ import {
   Monitor,
   X,
 } from "lucide-react";
-import { select, candles, manifest, session, type Filters } from "./api";
+import { select, candles, session, type Filters } from "./api";
 import { initial, realized, durations } from "./engine";
 import { all, last, save, type Attempt } from "./records";
 import { Workspace } from "./Workspace";
@@ -73,15 +73,12 @@ function App() {
     setBusy(true);
     notify("");
     try {
-      const man = prior
-        ? await manifest(prior.manifest.scenario.id)
-        : await select(new Set(), mode === "Practice" ? filters : undefined);
-      const s = man.scenario,
-        iv = prior?.entryInterval ?? (mode === "Practice" ? filters.interval : s.interval),
-        sess = await session(s.id),
-        p = iv === s.interval
-          ? sess.history
-          : await candles(s.id, "history", iv, s.anchor, s.anchor - 255 * durations[iv], 256);
+      const id = prior?.manifest.scenario.id ??
+        (await select(new Set(), mode === "Practice" ? filters : undefined)).scenario.id;
+      const sess = await session(id);
+      const man = sess.manifest, s = man.scenario;
+      const iv = prior?.entryInterval ?? (mode === "Practice" ? filters.interval : s.interval);
+      const p = iv === s.interval ? sess.history : await candles(s.id, "history", iv, s.anchor);
       if (!p.bars.length) throw Error("Verified chart context is unavailable.");
       const attemptId = Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) =>
         n.toString(16).padStart(8, "0"),
@@ -96,7 +93,7 @@ function App() {
           mode,
           entryInterval: iv,
           status: "active",
-          minutes: [],
+          minutes: sess.minutes.bars.length ? [sess.minutes.key] : [],
           events: [
             {
               state: initial(s.anchor, Number(s.priceE8) / 1e8),
@@ -108,7 +105,7 @@ function App() {
             },
           ],
         },
-        [p],
+        [p, sess.minutes],
       );
       open(a);
       setSheet(false);
